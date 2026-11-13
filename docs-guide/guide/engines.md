@@ -83,7 +83,7 @@ generates its own ID.  Envoy's built-in `X-Request-ID` is a version 4 UUID, so i
 
 | Field | Default | Ktor | Netty | JDK | Meaning |
 |---|---|---|---|---|---|
-| `maxBodySize` | 16 MiB (`16777216`) | Yes | No | Yes | Larger bodies get `413`, checked against `Content-Length` and while streaming |
+| `maxBodySize` | 16 MiB (`16777216`) | Yes | Yes | Yes | Larger bodies get `413`, checked against `Content-Length` and while streaming |
 | `idleTimeout` | `PT2M` | No | Yes | No | Close keep-alive connections idle this long |
 | `shutdownDrainTimeout` | `PT25S` | Yes | Yes | Yes | How long shutdown waits for in-flight requests |
 | `webSocketInboundBuffer` | `256` | Yes | Yes | n/a | Frames buffered between the socket and your handler |
@@ -112,20 +112,18 @@ longer than the TTL can start again on another instance, so keep ticks shorter o
 | Field | Default | Meaning |
 |---|---|---|
 | `workerThreads` | `null` (Netty chooses, about CPUs × 2) | Event-loop threads |
-| `maxAggregatedContentLength` | 16 MiB (`16777216`) | The body size cap.  Netty uses this, not `reliability.maxBodySize`.  Max ~2 GiB |
 | `webSocketCompression` | `false` | Per-message deflate |
 | `backlog` | `4096` | TCP accept queue (`SO_BACKLOG`) |
 | `recvBufBytes` / `sendBufBytes` | `null` (OS default) | `SO_RCVBUF` / `SO_SNDBUF` |
-| `autoRead` | `true` | Netty's automatic channel reads |
 
 ```json
 {
   "nettyRunConfig": {
     "port": 8080,
     "workerThreads": 8,
-    "maxAggregatedContentLength": 33554432,
     "webSocketCompression": true,
     "reliability": {
+      "maxBodySize": 33554432,
       "idleTimeout": "PT1M",
       "shutdownDrainTimeout": "PT20S"
     }

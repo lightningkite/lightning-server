@@ -283,15 +283,14 @@ serverless; useful for testing that path locally.  The JDK engine has no WebSock
 | `requestIdHeader` | `null` | Header carrying a request ID from a trusted proxy (must be a UUIDv7); `null` always generates one. |
 | `reliability` | see below | Limits and timeouts. |
 
-`nettyRunConfig` adds: `workerThreads` (`null` for Netty's default), `maxAggregatedContentLength` (`16777216`, the
-request body limit on Netty), `webSocketCompression` (`false`), `backlog` (`4096`), `recvBufBytes` and `sendBufBytes`
-(`null` for the OS default), and `autoRead` (`true`).
+`nettyRunConfig` adds: `workerThreads` (`null` for Netty's default), `webSocketCompression` (`false`), `backlog`
+(`4096`), and `recvBufBytes` and `sendBufBytes` (`null` for the OS default).
 
 `reliability`:
 
 | Field | Default | Engines | Meaning |
 |---|---|---|---|
-| `maxBodySize` | `16777216` | Ktor, JDK | Larger request bodies get 413. |
+| `maxBodySize` | `16777216` | all | Larger request bodies get 413. |
 | `idleTimeout` | `PT2M` | Netty | Close idle keep-alive connections. |
 | `shutdownDrainTimeout` | `PT25S` | all | How long shutdown waits for in-flight work. |
 | `webSocketInboundBuffer` | `256` | Ktor, Netty | Inbound frames buffered per socket. |

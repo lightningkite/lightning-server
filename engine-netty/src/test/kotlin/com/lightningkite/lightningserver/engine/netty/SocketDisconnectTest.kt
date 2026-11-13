@@ -121,7 +121,8 @@ class SocketDisconnectTest {
         Thread.sleep(1_000)
 
         assertEquals(
-            listOf(WebSocketClose.NORMAL),
+            // The client's own code and reason, as its close frame gave them.
+            listOf(WebSocketClose(WebSocketClose.Code.NORMAL, "done")),
             disconnectReasons.toList(),
             "a client-initiated close ran the handler's disconnect more than once",
         )
