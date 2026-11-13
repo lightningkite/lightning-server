@@ -1,6 +1,8 @@
 package com.lightningkite.lightningserver.engine.ktor
 
 import com.lightningkite.lightningserver.HttpMethod
+import com.lightningkite.lightningserver.engine.local.emptyRequestBody
+import com.lightningkite.lightningserver.engine.local.hasRequestBody
 import com.lightningkite.lightningserver.http.*
 import com.lightningkite.lightningserver.http.HttpHeaders
 import com.lightningkite.lightningserver.logger
@@ -15,6 +17,7 @@ import io.ktor.server.application.*
 import io.ktor.server.plugins.*
 import io.ktor.server.request.*
 import io.ktor.util.*
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.websocket.*
 
 /**
@@ -29,13 +32,28 @@ internal fun ContentType.adapt(): MediaType =
 internal fun Headers.adapt(): HttpHeaders = HttpHeaders(flattenEntries())
 
 /**
+ * The channel carrying this request's body, or null if the headers rule a body out.
+ *
+ * HTTP/1.x frames a body in exactly two ways, a positive `Content-Length` or chunked encoding, so
+ * there the headers settle it (see [hasRequestBody]). Later versions may also end a body simply by
+ * ending the stream, with neither header, so only a declared length of zero rules one out. Such a
+ * request is given its channel, which may turn out to hold nothing: whoever reads a body treats an
+ * empty one as no body. A declared length of zero gets [emptyRequestBody] instead of a channel.
+ */
+internal suspend fun ApplicationCall.requestBodyChannelOrNull(declaredLength: Long?): ByteReadChannel? {
+    val mayEndWithStream = declaredLength == null && !request.httpVersion.startsWith("HTTP/1")
+    val hasBody = mayEndWithStream || hasRequestBody(declaredLength, request.headers.getAll("Transfer-Encoding").orEmpty())
+    return if (hasBody) receiveChannel() else null
+}
+
+/**
  * Converts a Ktor ApplicationCall to a Lightning Server HttpRequest.
  *
  * Extracts the real client IP from the configured proxy header if available.
  * Falls back to the origin remote address if the header is not present.
  */
 context(server: EngineBase)
-internal suspend fun ApplicationCall.adaptHttpRequest(maxBody: Long): Pair<HttpRequest<PathSpec>, Execution.ID> {
+internal suspend fun ApplicationCall.adaptHttpRequest(bodySource: KtorChannelSuspendingSource?): Pair<HttpRequest<PathSpec>, Execution.ID> {
     val adaptedHeaders = request.headers.adapt()
     val identity = adaptedHeaders.requestIdentity(ktorRunConfig().requestIdHeader) {
         server.logger.warn { "Request ID header for proxy '${ktorRunConfig().requestIdHeader}' was missing from the request." }
@@ -53,19 +71,17 @@ internal suspend fun ApplicationCall.adaptHttpRequest(maxBody: Long): Pair<HttpR
                     server.logger.warn { "Real IP address header for proxy '$header' was missing from request [${identity.requestId}}]." }
             }
         } ?: request.origin.remoteAddress,
-        body = run {
+        body = bodySource?.let { bodySource ->
             // TODO: Add MultiPart support
             // Cooperative, non-blocking body read: back the body with Ktor's suspending ByteReadChannel so consuming
             // it yields the event loop instead of blocking it (the original receiveStream()+runBlocking path could
             // deadlock the event loop on slow/segmented bodies). maxBody is enforced during the suspending read.
-            val declaredLength = request.contentLength()
             TypedData.suspendingSource(
-                // declaredLength lets the source reject a body that ends before its declared Content-Length (A1).
-                source = KtorChannelSuspendingSource(receiveChannel(), maxBody, declaredLength),
+                source = bodySource,
                 mediaType = request.contentType().adapt(),
-                size = declaredLength,
+                size = request.contentLength(),
             )
-        },
+        } ?: if (request.contentLength() == 0L) emptyRequestBody(adaptedHeaders.contentType) else null,
     )
     return adapted to identity.requestId
 }
@@ -112,14 +128,23 @@ internal fun ApplicationCall.adaptWebSocketConnectRequest(): WebSocketConnectReq
 internal fun WebSocketClose.adapt(): CloseReason = CloseReason(code = code.code, message = truncatedMessage)
 
 /**
- * The [WebSocketClose] for a close Ktor recorded, or null for a code [WebSocketClose.Code] has no
- * entry for. That includes 1006 ([CloseReason.Codes.CLOSED_ABNORMALLY]), which Ktor records when the
- * connection ended with no close frame.
+ * The code Ktor records when the connection ended with no close frame. Ktor's own constant for it,
+ * `CloseReason.Codes.CLOSED_ABNORMALLY`, is internal API.
  */
-internal fun CloseReason.adapt(): WebSocketClose? =
-    WebSocketClose.Code.entries.find { it.code == code }
-        ?.let { WebSocketClose(it, message.takeIf { m -> m.isNotEmpty() }) }
+private const val CLOSED_ABNORMALLY: Short = 1006
 
+/**
+ * The [WebSocketClose] for a close Ktor recorded, or null for [CLOSED_ABNORMALLY], which Ktor records
+ * when the connection ended with no close frame. A code [WebSocketClose.Code] has no entry for, such
+ * as an application's own 4000-4999 code, is reported as [WebSocketClose.Code.NORMAL] with the message
+ * kept: there was a close frame, so the socket still closed cleanly. The Netty engine maps codes the
+ * same way.
+ */
+internal fun CloseReason.adapt(): WebSocketClose? {
+    if (code == CLOSED_ABNORMALLY) return null
+    val known = WebSocketClose.Code.entries.find { it.code == code } ?: WebSocketClose.Code.NORMAL
+    return WebSocketClose(known, message.takeIf { it.isNotEmpty() })
+}
 
 // TODO: Implement MultiPart support - the code below is a partial implementation that needs completion
 
