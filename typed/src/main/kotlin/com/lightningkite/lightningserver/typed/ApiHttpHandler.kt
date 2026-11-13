@@ -9,6 +9,8 @@ import com.lightningkite.lightningserver.serialization.*
 import com.lightningkite.lightningserver.serialization.toTypedData
 import com.lightningkite.lightningserver.typed.sdk.SDK
 import com.lightningkite.services.database.HasId
+import com.lightningkite.services.data.TypedData
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.serializer
 
@@ -100,16 +102,42 @@ public interface ApiHttpHandler<PATH : PathSpec, USER : HasId<*>?, INPUT, OUTPUT
             HttpMethod.GET, HttpMethod.HEAD -> request.queryParameters(inputType)
             else ->
                 if (inputType == Unit.serializer()) Unit as INPUT
-                else request.body.let {
-                    if (it == null) {
-                        if (inputType.descriptor.isNullable) null as INPUT
-                        else throw BadRequestException("No request body provided")
-                    } else it.parse(inputType)
+                else {
+                    // An empty body is no body: engines cannot always tell the two apart up front.
+                    val body = request.body?.takeUnlessEmpty()
+                    when {
+                        body != null -> body.parse(inputType)
+                        inputType.descriptor.isNullable -> null as INPUT
+                        else -> parseEmptyBody(request)
+                            ?: throw BadRequestException("No request body provided")
+                    }
                 }
         }
 
         val output = this.handleTypedInput(request.access(auth), input)
         return response(if (output == Unit) null else output.toTypedData<OUTPUT>(request.headers.accept, outputType))
+    }
+
+    /**
+     * The input an empty body of the request's media type decodes to, or null if it has none or
+     * nothing can be made of an empty one. The media type is the body's, which engines take from
+     * `Content-Type`, or the header's when there is no body at all.
+     *
+     * Some formats have a value for empty input: an empty `application/x-www-form-urlencoded` body,
+     * such as an HTML form posted with nothing filled in, is an input with every field at its
+     * default. JSON has none, so an empty JSON body is still a missing one.
+     */
+    context(server: ServerRuntime)
+    private suspend fun parseEmptyBody(request: HttpRequest<PATH>): INPUT? {
+        val contentType = request.body?.mediaType ?: request.headers.contentType ?: return null
+        if (contentType.decoder == null) return null
+        return try {
+            TypedData.bytes(ByteArray(0), contentType).parse(inputType)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /**
