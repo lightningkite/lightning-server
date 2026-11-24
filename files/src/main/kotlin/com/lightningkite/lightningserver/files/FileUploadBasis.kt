@@ -61,7 +61,7 @@ public class FileUploadBasis(
     public val jailFilePath: String = "upload-jail",
     public val filePath: String = "uploaded",
     public val expiration: Duration = 1.days,
-    public val foreignUrlHandling: ForeignUrlHandling = ForeignUrlHandling.ERROR,
+    public val foreignUrlHandling: Runtime<ForeignUrlHandling> = Runtime.Constant(ForeignUrlHandling.ERROR),
 ) : ServerBuilder() {
 
     // Defines the table, registers it, and creates its once-per-deploy prepare task.
@@ -116,7 +116,7 @@ public class FileUploadBasis(
         val table = uploadForNextRequestTable()
         ExternalServerFileSerializer(
             fileSystems = listOf(checkedFiles()),
-            foreignUrlHandling = foreignUrlHandling,
+            foreignUrlHandling = foreignUrlHandling(),
             resolveUpload = { raw ->
                 when (val token = tokens.parseOrNull(raw)) {
                     null -> null
@@ -277,4 +277,15 @@ public class FileUploadBasis(
             }
         }
     }
+
+    @Deprecated("Use a Runtime ForeignUrlHandling")
+    public constructor(
+        files: Runtime<ExternalFileSystem>,
+        database: Runtime<Database>,
+        fileScanner: Runtime<List<FileScanner>>,
+        jailFilePath: String = "upload-jail",
+        filePath: String = "uploaded",
+        expiration: Duration = 1.days,
+        foreignUrlHandling: ForeignUrlHandling,
+    ) : this(files, database, fileScanner, jailFilePath, filePath, expiration, Runtime.Constant(foreignUrlHandling))
 }
