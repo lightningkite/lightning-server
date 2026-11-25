@@ -122,6 +122,26 @@ class UploadEarlyScanningTest {
         )
     }
 
+    @Test
+    fun verifyNamesThePromotedFileAfterItsContentType(): Unit = Server.testBlocking(settings = {
+        files set ExternalFileSystem.Settings("file://build/testfiles/${Uuid.random()}?serveUrl=http://localhost:8080/files")
+        database set Database.Settings()
+    }) {
+        val png = uploadEarly.endpoint.test(null, Unit)
+        files().jailed(uploadEarly.tokens().parseOrNull(png.token.raw)!!.key)
+            .put(TypedData.text("not really a png", MediaType.Image.PNG))
+        val unmapped = uploadEarly.endpoint.test(null, Unit)
+        files().jailed(uploadEarly.tokens().parseOrNull(unmapped.token.raw)!!.key)
+            .put(TypedData.text("?", MediaType("application/x-made-up")))
+
+        val pngKey = uploadEarly.tokens().parseOrNull(uploadEarly.verify.test(null, png.token).location)!!.key
+        val unmappedKey = uploadEarly.tokens().parseOrNull(uploadEarly.verify.test(null, unmapped.token).location)!!.key
+
+        assertTrue(pngKey.endsWith(".png"), pngKey)
+        assertTrue(unmappedKey.endsWith(".file"), unmappedKey)
+        assertEquals(MediaType.Image.PNG, files().promoted(pngKey).head()!!.type)
+    }
+
     /**
      * The scanner must be handed the promoted copy, not the jail file. Scanning the jail file would
      * leave the client free to swap the bytes afterwards through its still-live presigned upload URL.
