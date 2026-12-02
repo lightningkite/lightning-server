@@ -386,8 +386,8 @@ rotates (below); each such use writes to the database.
 
 | `tokenFormat` | Token | |
 |---|---|---|
-| `PrivateTinyTokenFormat()` (default) | `w/<principal>/<base64>` | Encrypted; the client can't read it |
-| `PublicTinyTokenFormat()` | `tw/<principal>/<base64>` | Signed, not encrypted |
+| `PrivateTinyTokenFormat()` (default) | `<principal>/v1/<base64>` | Encrypted; the client can't read it |
+| `PublicTinyTokenFormat()` | `tt/<principal>/v1/<base64>` | Signed, not encrypted |
 | `JwtTokenFormat()` | HS512 JWT | For other systems that read JWTs |
 
 They live in `com.lightningkite.lightningserver.sessions.token`.  All default to a 5-minute `expiration` and derive

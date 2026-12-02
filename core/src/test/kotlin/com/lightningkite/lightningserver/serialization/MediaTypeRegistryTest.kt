@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 // by Claude
 package com.lightningkite.lightningserver.serialization
 
@@ -264,7 +266,7 @@ class MediaTypeRegistryTest {
                 val serialization = Serialization()
                 for ((mediaType, format) in listOf(
                     MediaType("application", "x-lightningserver-kotlin-wire") to serialization.kotlinWireFormat,
-                    MediaType("application", "x-lightningserver-kotlin-bytes") to serialization.oldKotlinBytesFormat,
+                    MediaType("application", "x-lightningserver-kotlin-bytes") to serialization.kotlinBytesFormat,
                 )) {
                     val encoded = assertNotNull(mediaType.encoder).encode(mediaType, serializer, value)
                     assertContentEquals(format.encodeToByteArray(serializer, value), encoded.data.bytes(), mediaType.toString())

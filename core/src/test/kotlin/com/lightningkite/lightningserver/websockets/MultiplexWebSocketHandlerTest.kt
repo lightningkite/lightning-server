@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.lightningkite.lightningserver.websockets
 
 import com.lightningkite.lightningserver.runtime.ServerRuntime
@@ -114,7 +116,7 @@ class MultiplexWebSocketHandlerTest {
             assertEquals("a", ack.channel)
             assertEquals(true, ack.start)
 
-            val old = engine.externalSerialization.oldKotlinBytesFormat
+            val old = engine.externalSerialization.kotlinBytesFormat
             val oldFrame = WebSocketFrame.Binary(old.encodeToByteArray(MultiplexMessage.serializer(), MultiplexMessage(channel = "a", data = "x")))
             assertFailsWith<BadRequestException> { mux.send(oldFrame) }
         }

@@ -68,7 +68,7 @@ internal class AwsWebSocketDynamoDb(
         private const val topicKey = "wsTopic"
         private const val expireKey = "wsExpire"
         private const val pathKey = "wsPath"
-        // KotlinWireFormat bytes.  Releases before it wrote OldKotlinBytesFormat under wsState and wsRequest; a row
+        // KotlinWireFormat bytes.  Releases before it wrote KotlinBytesFormat under wsState and wsRequest; a row
         // with only those is a stale socket, ended rather than read.
         private const val stateKey = "wsWireState"
         private const val fromStateKey = "wsFromState"

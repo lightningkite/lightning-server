@@ -89,7 +89,7 @@ class PrivateTinyTokenFormatTest {
             assertNotNull(token)
 
             // Token should start with principal name followed by /
-            assert(token.startsWith("w/TestUser/")) { "Token should start with w/principal name" }
+            assert(token.startsWith("TestUser/v1/")) { "Token should start with principal name and version" }
 
             // Read back the token
             val readAuth = execute { format.read(TestUser, token) }
@@ -166,7 +166,7 @@ class PrivateTinyTokenFormatTest {
 
             val token = execute { format.create(TestUser, auth) }
 
-            // Token starts with "w/TestUser/" so reading as OtherUser should return null
+            // Token starts with "TestUser/v1/" so reading as OtherUser should return null
             val result = execute { format.read(OtherUser, token) }
             assertNull(result, "Token for different principal type should return null")
         }
@@ -271,15 +271,13 @@ class PrivateTinyTokenFormatTest {
     fun `authentic token whose data does not decode throws TokenException`() = runBlocking {
         TestServer.test({}) {
             execute {
-                for (prefix in listOf("w/TestUser/", "TestUser/")) {
-                    assertFailsWith<TokenException>(prefix) {
-                        createTinyTokenFormat().read(
-                            TestUser,
-                            prefix + Base64.UrlSafe.encode(
-                                testBasis.cipher("tiny-token-test").encrypt(byteArrayOf(1, 2, 3))
-                            )
+                assertFailsWith<TokenException> {
+                    createTinyTokenFormat().read(
+                        TestUser,
+                        "TestUser/v1/" + Base64.UrlSafe.encode(
+                            testBasis.cipher("tiny-token-test").encrypt(byteArrayOf(1, 2, 3))
                         )
-                    }
+                    )
                 }
             }
         }

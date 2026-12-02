@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.lightningkite.lightningserver.engine.awsserverless
 
 import com.lightningkite.lightningserver.AnonType
@@ -20,11 +22,11 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 
 /**
- * Writes socket rows in the shape a deployment at fork point `4910a921` wrote them: OldKotlinBytesFormat
+ * Writes socket rows in the shape a deployment at fork point `4910a921` wrote them: KotlinBytesFormat
  * blobs under the old `wsState` and `wsRequest` attributes.
  *
  * [LegacyWebSocketConnectRequest] mirrors that commit's type element for element, including which
- * elements carried defaults, since OldKotlinBytesFormat is positional.  Today such a row is stale by its
+ * elements carried defaults, since KotlinBytesFormat is positional.  Today such a row is stale by its
  * attribute names alone, so its contents are never decoded.
  */
 @Serializable
@@ -92,7 +94,7 @@ internal fun TestAwsAdapter.legacyConnectRequest(connectionId: String) = LegacyW
  * that `didConnect` registered - and then age only the state row.
  */
 internal fun TestAwsAdapter.putLegacySocketRow(connectionId: String) {
-    val encoding = internalSerialization.oldKotlinBytesFormat
+    val encoding = internalSerialization.kotlinBytesFormat
     val request = legacyConnectRequest(connectionId)
     val storage = LegacyQueryParamWebSocketHandlerData(
         request = request,
@@ -134,7 +136,7 @@ internal fun TestAwsAdapter.putLegacySocketRow(connectionId: String) {
 
 /** The legacy `didConnect` payload the fork point's `${'$'}connect` would have fired for this socket. */
 internal fun TestAwsAdapter.legacyDidConnectPayload(connectionId: String): ByteArray {
-    val encoding = internalSerialization.oldKotlinBytesFormat
+    val encoding = internalSerialization.kotlinBytesFormat
     return internalSerialization.json.encodeToString(
         LegacyWebSocketDidConnect.serializer(),
         LegacyWebSocketDidConnect(

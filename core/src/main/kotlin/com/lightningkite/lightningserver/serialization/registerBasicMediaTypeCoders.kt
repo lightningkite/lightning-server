@@ -9,7 +9,7 @@ import com.lightningkite.lightningserver.runtime.engine
 import com.lightningkite.lightningserver.websockets.WebSocketFrame
 import com.lightningkite.services.data.*
 import com.lightningkite.services.serializers.KotlinWireFormat
-import com.lightningkite.services.serializers.OldKotlinBytesFormat
+import com.lightningkite.services.serializers.KotlinBytesFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.*
@@ -196,7 +196,7 @@ public class JsonMediaTypeCoder(
  * - application/json (priority 1.0, streaming enabled)
  * - application/x-www-form-urlencoded
  * - application/x-lightningserver-kotlin-wire ([KotlinWireFormat])
- * - application/x-lightningserver-kotlin-bytes ([OldKotlinBytesFormat], kept for existing clients)
+ * - application/x-lightningserver-kotlin-bytes (the deprecated [KotlinBytesFormat], for existing clients)
  *
  * @param serializersModule Runtime provider for the SerializersModule to use.
  *                         Defaults to the server's external serialization module.
@@ -234,7 +234,7 @@ public fun ServerBuilder.registerBasicMediaTypeCoders(serializersModule: Runtime
     )
     register(
         BinaryFormatMediaTypeCoder(
-            format = { OldKotlinBytesFormat(serializersModule()) },
+            format = { @Suppress("DEPRECATION") KotlinBytesFormat(serializersModule()) },
             mediaType = MediaType("application", "x-lightningserver-kotlin-bytes")
         )
     )

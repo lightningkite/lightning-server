@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.lightningkite.lightningserver.engine.awsserverless
 
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
@@ -163,7 +165,7 @@ class AwsAdapterWsLegacyStateRowTest {
     }
 
     /**
-     * A row the release before KotlinWireFormat wrote holds a request of today's shape in OldKotlinBytesFormat
+     * A row the release before KotlinWireFormat wrote holds a request of today's shape in KotlinBytesFormat
      * under the old attributes.  It would decode with that format, but socket rows are never read in it: the
      * row is stale, so the socket is ended.
      */
@@ -186,7 +188,7 @@ class AwsAdapterWsLegacyStateRowTest {
                         oldStateColumn to current.getValue("wsWireState"),
                         oldRequestColumn to AttributeValue.fromB(
                             SdkBytes.fromByteArray(
-                                adapter.internalSerialization.oldKotlinBytesFormat.encodeToByteArray(
+                                adapter.internalSerialization.kotlinBytesFormat.encodeToByteArray(
                                     WebSocketConnectRequest.serializer(NothingSerializer()),
                                     request,
                                 )

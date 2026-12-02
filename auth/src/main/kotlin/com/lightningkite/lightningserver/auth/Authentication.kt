@@ -151,8 +151,7 @@ public fun <SUBJECT : HasId<ID>, ID : Comparable<ID>> Authentication(
 @Serializable
 @ConsistentCopyVisibility
 public data class Authentication<SUBJECT : HasId<*>> private constructor(
-    // Wire ids keep tiny tokens small; never reuse one.  Keep the declaration order, and add fields last, while old
-    // tiny tokens are still read with the positional OldKotlinBytesFormat.
+    // Wire ids keep tiny tokens small; never reuse one.
     @WireId(1) public val principalName: String,
     @WireId(2) public val rawId: String,
     @WireId(3) public val sessionId: String?,

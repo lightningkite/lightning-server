@@ -12,8 +12,10 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * Signed, unencrypted tokens: `tw/<principal>/<base64 of signature + Authentication in KotlinWireFormat>`.
- * Tokens from before KotlinWireFormat (`tt/<principal>/`, OldKotlinBytesFormat) are still read.
+ * Signed, unencrypted tokens: `tt/<principal>/v1/<base64 of signature + Authentication in KotlinWireFormat>`.
+ *
+ * The version names the payload's format; a change old servers can't read gets `v2`.  Tokens of another version
+ * read as null.
  */
 public class PublicTinyTokenFormat(
     public val hasher: RuntimeDeferred<Signer> = secretBasis.signer("public-tiny-token"),
@@ -27,7 +29,7 @@ public class PublicTinyTokenFormat(
         auth: Authentication<SUBJECT>,
     ): String {
         val now = now()
-        return "tw/${principal.name}/" + server.internalSerialization.kotlinWireFormat
+        return prefix(principal) + server.internalSerialization.kotlinWireFormat
             .encodeToByteArray(
                 Authentication.serializer(principal.subjectSerializer),
                 auth.copy(
@@ -44,13 +46,8 @@ public class PublicTinyTokenFormat(
         principal: PrincipalType<SUBJECT, ID>,
         value: String,
     ): Authentication<SUBJECT>? {
-        val wirePrefix = "tw/${principal.name}/"
-        val oldPrefix = "tt/${principal.name}/"
-        val prefix = when {
-            value.startsWith(wirePrefix) -> wirePrefix
-            value.startsWith(oldPrefix) -> oldPrefix
-            else -> return null
-        }
+        val prefix = prefix(principal)
+        if (!value.startsWith(prefix)) return null
 
         val decoded = Base64.UrlSafe.decode(value.drop(prefix.length))
 
@@ -60,16 +57,18 @@ public class PublicTinyTokenFormat(
         // Good: Signature verification happens before deserialization, preventing tampering
         if (!hasher.await().verify(data, signature)) throw TokenException("Incorrect signature")
 
-        val format = if (prefix == oldPrefix) server.internalSerialization.oldKotlinBytesFormat
-        else server.internalSerialization.kotlinWireFormat
         val auth = try {
-            format.decodeFromByteArray(Authentication.serializer(principal.subjectSerializer), data)
+            server.internalSerialization.kotlinWireFormat.decodeFromByteArray(
+                Authentication.serializer(principal.subjectSerializer),
+                data
+            )
         } catch (e: Exception) {
             throw TokenException("Invalid Token Data", e)
         }
-        if (prefix == oldPrefix) auth.markCachesAsOldFormat()
 
         if (auth.expiration != null && now() > auth.expiration!!) throw TokenException("Token has expired")
         return auth
     }
+
+    private fun prefix(principal: PrincipalType<*, *>): String = "tt/${principal.name}/v1/"
 }

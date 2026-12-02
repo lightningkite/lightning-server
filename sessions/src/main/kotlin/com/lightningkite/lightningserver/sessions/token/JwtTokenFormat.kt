@@ -1,6 +1,5 @@
 package com.lightningkite.lightningserver.sessions.token
 
-import com.lightningkite.lightningserver.InternalLightningServerApi
 import com.lightningkite.lightningserver.auth.*
 import com.lightningkite.lightningserver.data.SerializableCache
 import com.lightningkite.lightningserver.definition.*
@@ -75,11 +74,7 @@ public class JwtTokenFormat(
             tokenIssuedAt = Instant.fromEpochSeconds(claims.iat),
             expiration = Instant.fromEpochSeconds(claims.exp),
             scopes = claims.scope.split(' ').mapTo(HashSet(), ::GrantedScope),
-            cache = claims.wireCache?.let { server.internalSerialization.json.decodeFromString(principal.cacheSerializer(), it) }
-                ?: claims.cache?.let {
-                    server.internalSerialization.json.decodeFromString(principal.cacheSerializer(), it)
-                        .also { @OptIn(InternalLightningServerApi::class) it.markEntriesAsOldFormat() }
-                },
+            cache = claims.wireCache?.let { server.internalSerialization.json.decodeFromString(principal.cacheSerializer(), it) },
             audience = resource,
         )
     }

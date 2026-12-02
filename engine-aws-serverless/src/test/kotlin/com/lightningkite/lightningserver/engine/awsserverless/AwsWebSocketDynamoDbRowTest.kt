@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.lightningkite.lightningserver.engine.awsserverless
 
 import com.lightningkite.lightningserver.http.PathSegments
@@ -64,7 +66,7 @@ class AwsWebSocketDynamoDbRowTest {
             "connection", mapOf(
                 "wsSocketId" to AttributeValue.fromS("connection"),
                 "wsState" to bytes(byteArrayOf(1, 2, 3)),
-                "wsRequest" to bytes(serialization.oldKotlinBytesFormat.encodeToByteArray(WebSocketConnectRequest.serializer(NothingSerializer()), request)),
+                "wsRequest" to bytes(serialization.kotlinBytesFormat.encodeToByteArray(WebSocketConnectRequest.serializer(NothingSerializer()), request)),
             )
         )
         assertIs<SocketRow.Legacy>(row)
