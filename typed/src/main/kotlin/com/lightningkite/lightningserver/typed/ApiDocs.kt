@@ -8,7 +8,11 @@ import com.lightningkite.lightningserver.html
 import com.lightningkite.lightningserver.http.*
 import com.lightningkite.lightningserver.pathing.PathSpec
 import com.lightningkite.lightningserver.pathing.PathSpec0
+import com.lightningkite.lightningserver.runtime.ServerRuntime
 import com.lightningkite.lightningserver.runtime.serverRuntime
+import com.lightningkite.lightningserver.typed.apiclient.ApiClientConfig
+import com.lightningkite.lightningserver.typed.apiclient.BrunoFormat
+import com.lightningkite.lightningserver.typed.apiclient.RestfoxFormat
 import com.lightningkite.lightningserver.typed.sdk.*
 import com.lightningkite.services.data.*
 import com.lightningkite.services.database.*
@@ -19,8 +23,16 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.descriptors.*
 import java.util.zip.ZipOutputStream
 
+/**
+ * Docs for a server's typed API, with client SDKs and API client exports to download.
+ *
+ * @param apiClients the environments and login of the [restfox] and [bruno] exports.
+ */
 @OptIn(ExperimentalLightningServer::class)
-public class ApiDocs(private val packageName: String) : ServerBuilder() {
+public class ApiDocs(
+    private val packageName: String,
+    private val apiClients: ApiClientConfig = ApiClientConfig(),
+) : ServerBuilder() {
 //    TODO: Dart SDK
 //    public val dart: Locationed<HttpEndpoint<PathSpec0>, HttpHandler<PathSpec0>> =
 //        path.path("sdk.dart").get bind HttpHandler {
@@ -104,6 +116,34 @@ public class ApiDocs(private val packageName: String) : ServerBuilder() {
 
     private val oldPath = path.path("sdk.zip").get bind kotlinZip
 
+    /** Serves [RestfoxFormat] as a file to import into Restfox. */
+    public val restfox: HttpHandler<PathSpec0> =
+        path.path("restfox.json").get bind HttpHandler {
+            HttpResponse(
+                body = TypedData.sink(
+                    mediaType = MediaType.Application.Json,
+                    emit = { sink -> Archive.singleStream(sink).use { RestfoxFormat(apiClients).write(it) } },
+                ),
+                headers = HttpHeaders {
+                    add("Content-Disposition", "attachment; filename=\"${generalSettings().projectName}-Restfox.json\"")
+                },
+            )
+        }
+
+    /** Serves [BrunoFormat] as a file to import into Bruno. */
+    public val bruno: HttpHandler<PathSpec0> =
+        path.path("bruno.json").get bind HttpHandler {
+            HttpResponse(
+                body = TypedData.sink(
+                    mediaType = MediaType.Application.Json,
+                    emit = { sink -> Archive.singleStream(sink).use { BrunoFormat(apiClients).write(it) } },
+                ),
+                headers = HttpHeaders {
+                    add("Content-Disposition", "attachment; filename=\"${generalSettings().projectName}-Bruno.json\"")
+                },
+            )
+        }
+
     public val index: HttpHandler<PathSpec0> = path.slash.get bind HttpHandler { _ ->
 
         val module = serverRuntime.externalSerialization.serializersModule
@@ -174,6 +214,8 @@ public class ApiDocs(private val packageName: String) : ServerBuilder() {
                     ol {
                         li { a(href = "sdk.ts") { +"Typescript SDK" } }
                         li { a(href = "sdk.kt") { +"Kotlin SDK" } }
+                        li { a(href = "restfox.json") { +"Restfox Collection" } }
+                        li { a(href = "bruno.json") { +"Bruno Collection" } }
 //                        li { a(href = "sdk.protobuf") { +"Protobuf Types" } }
 //                        li { a(href = "sdk.dart") { +"Dart SDK" } }
                         li { a(href = "#types") { +"Types" } }
