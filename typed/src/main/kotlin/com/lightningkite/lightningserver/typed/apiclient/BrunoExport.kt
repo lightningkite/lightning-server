@@ -143,11 +143,11 @@ internal fun brunoExport(apiClients: ApiClientConfig): JsonObject {
             }
             if (subfolder == null) items += requests else items += folder(subfolder.name, requests)
         }
-        for (child in module.children) {
+        for (child in module.children.sortedBy { it.folderName().lowercase() }) {
             val childPath = path + child.path.segments
             // Claude: path arguments become folder variables, filled in once per folder.
             val pathArguments = child.functions.flatMap { it.path.wildcards }.map { it.name }.distinct()
-            items += folder(child.info.interfaceName.removeSuffix("Api"), moduleItems(child, childPath), pathArguments)
+            items += folder(child.folderName(), moduleItems(child, childPath), pathArguments)
         }
         return items
     }

@@ -108,12 +108,12 @@ internal fun restfoxExport(apiClients: ApiClientConfig): JsonObject {
             }
             for (function in functions) addRequest(function, path, subfolderId)
         }
-        for (child in module.children) {
+        for (child in module.children.sortedBy { it.folderName().lowercase() }) {
             val childPath = path + child.path.segments
             val childFolderId = restfoxId("folder ${childPath.joinToString("/")}")
             // Path arguments become folder variables, filled in once per folder.
             val pathArguments = child.functions.flatMap { it.path.wildcards }.map { it.name }.distinct()
-            addFolder(childFolderId, child.info.interfaceName.removeSuffix("Api"), folderId, pathArguments)
+            addFolder(childFolderId, child.folderName(), folderId, pathArguments)
             addModule(child, childPath, childFolderId)
         }
     }

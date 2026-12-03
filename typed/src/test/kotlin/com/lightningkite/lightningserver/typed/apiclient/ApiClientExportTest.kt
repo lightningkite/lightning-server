@@ -58,6 +58,14 @@ class CityEndpoints(info: ModelInfoWithDeno<HasId<*>?, DenoCity, Uuid>) : Server
     )
 }
 
+class AreaEndpoints : ServerBuilder() {
+    val ping = path.path("ping").post bind ApiHttpHandler(
+        summary = "Ping",
+        auth = noAuth,
+        implementation = { _: Unit -> },
+    )
+}
+
 object ApiClientExportServer : ServerBuilder() {
     init { registerBasicMediaTypeCoders() }
 
@@ -79,6 +87,8 @@ object ApiClientExportServer : ServerBuilder() {
         }
     }
     val cities = path.path("cities") module CityEndpoints(cityInfo)
+    // Claude: declared after cities, so the exports must sort it ahead of them.
+    val areas = path.path("areas") module AreaEndpoints()
 
     // Claude: stand-ins for the session endpoints, which live in the sessions module.
     val emailStart = path.path("email").path("start").post bind ApiHttpHandler(summary = "Begin Email Proof", auth = noAuth, implementation = { _: String -> "key" })
@@ -203,6 +213,20 @@ class ApiClientExportTest {
         for (request in city.items().filter { it.string("type") == "http" }) {
             assertTrue(request.request().string("url")!!.startsWith("{{baseUrl}}/cities"))
         }
+    }
+
+    @Test
+    fun `both exports put Log In first and the module folders in alphabetical order`() {
+        val bruno = export { brunoExport(ApiClientExportServer.apiClients) }
+        val brunoFolders = bruno.items().filter { it.string("type") == "folder" }.map { it.string("name") }
+        assertEquals(listOf("Log In", "Area", "City"), brunoFolders)
+
+        val restfox = export { restfoxExport(ApiClientExportServer.apiClients) }["collection"]!!.jsonArray.map { it.jsonObject }
+        val restfoxFolders = restfox
+            .filter { it.string("_type") == "request_group" && it.string("parentId") == null }
+            .sortedBy { it.string("sortOrder")!!.toInt() }
+            .map { it.string("name") }
+        assertEquals(listOf("Log In", "Area", "City"), restfoxFolders)
     }
 
     @Test

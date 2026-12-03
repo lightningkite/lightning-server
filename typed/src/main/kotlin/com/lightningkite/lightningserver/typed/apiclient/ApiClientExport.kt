@@ -105,6 +105,9 @@ internal fun ApiClientLogin.proofsFor(role: ApiClientRole): List<ApiClientProof>
 internal fun ApiClientProof.label(): String =
     if (name.length <= 3) name.uppercase() else name.replaceFirstChar { it.uppercase() }
 
+/** Returns the name of this module's folder, such as "User" for `UserApi`. */
+internal fun SDK.Module.folderName(): String = info.interfaceName.removeSuffix("Api")
+
 /**
  * Returns this module's endpoints grouped by subfolder, in the order clients show them.
  *
