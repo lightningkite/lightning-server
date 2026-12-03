@@ -4,17 +4,15 @@ import com.lightningkite.services.terraform.TerraformNeed
 import dev.whyoleg.cryptography.CryptographyProvider
 import dev.whyoleg.cryptography.algorithms.AES
 import dev.whyoleg.cryptography.algorithms.SHA256
+import dev.whyoleg.cryptography.random.CryptographyRandom
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import javax.swing.JOptionPane
 import kotlin.io.encoding.Base64
-import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
  * Helper class for prompting and caching password input.
@@ -62,10 +60,7 @@ public open class PasswordFetcher() {
     }
 }
 
-/**
- * Format version for the encrypted file structure.
- * Allows for future format upgrades while maintaining backward compatibility.
- */
+// The defaults are what version 2 files hold: they were written without these two fields.
 @Serializable
 private data class EncryptedFileFormat(
     val version: Int = 2,
@@ -74,24 +69,23 @@ private data class EncryptedFileFormat(
     val encryptedData: String,
 )
 
+private const val currentVersion = 3
+
+// OWASP's minimum for PBKDF2-HMAC-SHA256.  The password is typed by a person, so the count matters.
+private const val currentIterations = 600_000
+
 /**
  * A [PopulatableSecretSource] that stores secrets in an encrypted JSON file.
- * Secrets are encrypted using AES-256-CBC with a key derived from a password via PBKDF2.
+ * Secrets are encrypted using AES-256-GCM with a key derived from a password via PBKDF2-HMAC-SHA256.
  *
- * **Security Features**:
- * - AES-256 encryption
- * - PBKDF2 key derivation with 100,000 iterations
- * - Random salt per file (32 bytes)
- * - Password validation on file read (attempts decryption to verify)
- * - Creates ~/.lightningserver/{name}.json.enc if not specified
- * - Automatic migration from legacy format (version 1) on first write
+ * Creates ~/.lightningserver/{name}.json.enc if no file is specified.
  *
  * **File Format** (JSON):
  * ```json
  * {
- *   "version": 2,
+ *   "version": 3,
  *   "salt": "<base64-encoded-salt>",
- *   "iterations": 100000,
+ *   "iterations": 600000,
  *   "encryptedData": "<base64-encoded-encrypted-json>"
  * }
  * ```
@@ -102,9 +96,10 @@ private data class EncryptedFileFormat(
  * - The encrypted file should still be protected with filesystem permissions
  * - Password strength is critical - use a strong, unique password
  *
- * **Backward Compatibility**:
- * - Version 2 (current): PBKDF2 with salt
- * - Version 1 (legacy): SHA-256 without salt (auto-migrated on write)
+ * **Older files** are read, then rewritten in the current format:
+ * - Version 3 with fewer iterations than the current count
+ * - Version 2: AES-256-CBC, PBKDF2 with salt
+ * - Version 1: AES-256-CBC, SHA-256 of the password without salt, no JSON wrapper
  *
  * @param file The file to store encrypted secrets in
  * @param name Display name for this secret source
@@ -128,144 +123,74 @@ public class EncryptedFileSecretSource(
     )
 
     private val json = Json
-    private val provider = CryptographyProvider.Default.get(AES.CBC)
-    private var encryptionKey: AES.CBC.Key? = null
-    private var salt: ByteArray? = null
-    private val iterations = 100_000
+    private val gcm = CryptographyProvider.Default.get(AES.GCM)
+    private val cbc = CryptographyProvider.Default.get(AES.CBC)
+    private var password: String? = null
     private var map: HashMap<String, String>? = null
-    private var isLegacyFormat = false
 
-    /**
-     * Derives an encryption key from a password using PBKDF2.
-     * Uses 100,000 iterations of PBKDF2-HMAC-SHA256 to derive a 256-bit key.
-     *
-     * @param password The password to derive the key from
-     * @param salt The salt to use (32 bytes)
-     * @return AES encryption key
-     */
-    @OptIn(ExperimentalEncodingApi::class)
-    private fun deriveKey(password: String, salt: ByteArray): AES.CBC.Key {
-        val spec = PBEKeySpec(password.toCharArray(), salt, iterations, 256)
-        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        val keyBytes = factory.generateSecret(spec).encoded
-        return provider.keyDecoder().decodeFromByteArrayBlocking(AES.Key.Format.RAW, keyBytes)
+    private fun pbkdf2(password: String, salt: ByteArray, iterations: Int): ByteArray =
+        SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            .generateSecret(PBEKeySpec(password.toCharArray(), salt, iterations, 256))
+            .encoded
+
+    /** Throws if the password is wrong.  [format] is null for a version 1 file, which is [bytes] with no wrapper. */
+    private fun decrypt(password: String, format: EncryptedFileFormat?, bytes: ByteArray): String {
+        if (format == null) {
+            val keyBytes = CryptographyProvider.Default.get(SHA256).hasher().hashBlocking(password.toByteArray())
+            val key = cbc.keyDecoder().decodeFromByteArrayBlocking(AES.Key.Format.RAW, keyBytes)
+            return key.cipher().decryptBlocking(bytes).decodeToString()
+        }
+        val keyBytes = pbkdf2(password, Base64.decode(format.salt), format.iterations)
+        val encrypted = Base64.decode(format.encryptedData)
+        return when (format.version) {
+            2 -> cbc.keyDecoder().decodeFromByteArrayBlocking(AES.Key.Format.RAW, keyBytes)
+                .cipher().decryptBlocking(encrypted).decodeToString()
+
+            3 -> gcm.keyDecoder().decodeFromByteArrayBlocking(AES.Key.Format.RAW, keyBytes)
+                .cipher().decryptBlocking(encrypted).decodeToString()
+
+            else -> throw IllegalStateException("$name has unknown secrets file version ${format.version}")
+        }
     }
 
-    /**
-     * Attempts to decrypt data using legacy SHA-256 key derivation (version 1).
-     * This is for backward compatibility with older encrypted files.
-     */
-    private fun tryLegacyDecrypt(password: String, encryptedData: ByteArray): String? {
-        return try {
-            val hmac = CryptographyProvider.Default.get(SHA256)
-            val keyBytes = hmac.hasher().hashBlocking(password.toByteArray(Charsets.UTF_8))
-            val key = provider.keyDecoder().decodeFromByteArrayBlocking(AES.Key.Format.RAW, keyBytes)
-            key.cipher().decryptBlocking(encryptedData).toString(Charsets.UTF_8)
-        } catch (e: Exception) {
+    private fun getMap(): MutableMap<String, String> {
+        map?.let { return it }
+        if (!file.exists()) {
+            password = passwordFetcher.read("Pick your secrets password for $name:") { /* no verification needed */ }
+            val newMap = HashMap<String, String>()
+            map = newMap
+            file.parentFile?.mkdirs()
+            saveEncrypted()
+            return newMap
+        }
+
+        val bytes = file.readBytes()
+        val format = try {
+            json.decodeFromString<EncryptedFileFormat>(bytes.decodeToString())
+        } catch (e: SerializationException) {
             null
         }
-    }
-
-    /**
-     * Lazily loads and decrypts the secrets map from the file.
-     * Prompts for password on first access.
-     * Automatically detects and handles both version 1 (legacy) and version 2 (current) formats.
-     *
-     * @return Mutable map of secret names to JSON-encoded values
-     */
-    @OptIn(ExperimentalEncodingApi::class)
-    private fun getMap(): MutableMap<String, String> {
-        return map ?: run {
-            if (file.exists()) {
-                val fileContent = file.readText()
-
-                // Try to parse as version 2 format first
-                val format = try {
-                    json.decodeFromString<EncryptedFileFormat>(fileContent)
-                } catch (e: Exception) {
-                    // Legacy format (raw encrypted bytes, no JSON wrapper)
-                    null
-                }
-
-                val password = passwordFetcher.read("Enter your secrets password for $name:") { pwd ->
-                    // Verify password by attempting decryption
-                    if (format != null) {
-                        // Version 2 format
-                        val saltBytes = Base64.decode(format.salt)
-                        val encryptedBytes = Base64.decode(format.encryptedData)
-                        val key = deriveKey(pwd, saltBytes)
-                        key.cipher().decryptBlocking(encryptedBytes).toString(Charsets.UTF_8)
-                    } else {
-                        // Legacy format
-                        val result = tryLegacyDecrypt(pwd, file.readBytes())
-                        result ?: throw IllegalArgumentException("Invalid password or corrupted file")
-                    }
-                }
-
-                // Decrypt with verified password
-                val decryptedJson = if (format != null) {
-                    // Version 2 format
-                    val saltBytes = Base64.decode(format.salt)
-                    val encryptedBytes = Base64.decode(format.encryptedData)
-                    val key = deriveKey(password, saltBytes)
-                    this.encryptionKey = key
-                    this.salt = saltBytes
-                    key.cipher().decryptBlocking(encryptedBytes).toString(Charsets.UTF_8)
-                } else {
-                    // Legacy format - mark for migration
-                    isLegacyFormat = true
-                    val decrypted = tryLegacyDecrypt(password, file.readBytes())!!
-
-                    // Generate new salt for migration
-                    val newSalt = ByteArray(32).apply { SecureRandom.getInstanceStrong().nextBytes(this) }
-                    this.salt = newSalt
-                    this.encryptionKey = deriveKey(password, newSalt)
-
-                    println("Note: Migrating secrets file to new secure format (PBKDF2 with salt)")
-                    decrypted
-                }
-
-                json.decodeFromString<HashMap<String, String>>(decryptedJson).also {
-                    map = it
-                    // If legacy, immediately save in new format
-                    if (isLegacyFormat) {
-                        saveEncrypted()
-                        isLegacyFormat = false
-                    }
-                }
-            } else {
-                // Create new file with version 2 format
-                val password =
-                    passwordFetcher.read("Pick your secrets password for $name:") { /* no verification needed */ }
-                val newSalt = ByteArray(32).apply { SecureRandom.getInstanceStrong().nextBytes(this) }
-                this.salt = newSalt
-                this.encryptionKey = deriveKey(password, newSalt)
-
-                val newMap = HashMap<String, String>()
-                map = newMap
-                file.parentFile?.mkdirs()
-                saveEncrypted()
-                newMap
-            }
+        val password = passwordFetcher.read("Enter your secrets password for $name:") { decrypt(it, format, bytes) }
+        this.password = password
+        val loaded = json.decodeFromString<HashMap<String, String>>(decrypt(password, format, bytes))
+        map = loaded
+        if (format == null || format.version < currentVersion || format.iterations < currentIterations) {
+            println("Note: Rewriting secrets file $name in the current format")
+            saveEncrypted()
         }
+        return loaded
     }
 
-    /**
-     * Saves the current secrets map to disk in encrypted format (version 2).
-     */
-    @OptIn(ExperimentalEncodingApi::class)
     private fun saveEncrypted() {
-        val encryptedBytes = encryptionKey!!.cipher().encryptBlocking(
-            json.encodeToString(map).toByteArray(Charsets.UTF_8)
-        )
-
+        val salt = CryptographyRandom.nextBytes(32)
+        val key = gcm.keyDecoder()
+            .decodeFromByteArrayBlocking(AES.Key.Format.RAW, pbkdf2(password!!, salt, currentIterations))
         val format = EncryptedFileFormat(
-            version = 2,
-            salt = Base64.encode(salt!!),
-            iterations = iterations,
-            encryptedData = Base64.encode(encryptedBytes)
+            version = currentVersion,
+            salt = Base64.encode(salt),
+            iterations = currentIterations,
+            encryptedData = Base64.encode(key.cipher().encryptBlocking(json.encodeToString(map).toByteArray()))
         )
-
         file.writeText(json.encodeToString(format))
     }
 

@@ -265,6 +265,9 @@ class Ec2BuilderGenerationTest {
         val httpTokens = d.terraformRoot.findResource("aws_launch_template", "app")!!
             .let { it["metadata_options"]!!.jsonObject["http_tokens"]!!.jsonPrimitive.content }
         assertEquals("required", httpTokens)
+        // The listener must offer hybrid post-quantum key exchange.
+        val sslPolicy = d.terraformRoot.findResource("aws_lb_listener", "https")!!["ssl_policy"]!!.jsonPrimitive.content
+        assertEquals("ELBSecurityPolicy-TLS13-1-2-PQ-2025-09", sslPolicy)
     }
 
     @Test

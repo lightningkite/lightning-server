@@ -112,6 +112,15 @@ public class SecretsManagerSecretSource(public val profile: String, private val 
             throw SecretsManagerSecretException("Attempt to save secret failed", e)
         }
     }
+
+    public fun markForDeletion(need: TerraformNeed<*>) {
+        client.deleteSecret(
+            DeleteSecretRequest.builder()
+                .secretId(getId(need.name))
+                .recoveryWindowInDays(7)
+                .build()
+        )
+    }
 }
 
 /*

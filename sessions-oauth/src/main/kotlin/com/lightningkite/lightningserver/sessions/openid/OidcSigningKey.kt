@@ -24,7 +24,7 @@ import kotlin.io.encoding.Base64
 public value class OidcSigningKey(public val pkcs8: String) {
     public companion object {
         public fun generate(): OidcSigningKey {
-            val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+            val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(4096) }.generateKeyPair()
             return OidcSigningKey(Base64.encode(pair.private.encoded))
         }
     }

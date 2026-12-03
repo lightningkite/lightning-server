@@ -116,7 +116,4 @@ public object EnvironmentSecretSource : SecretSource {
  *
  * 5. Consider adding validation/type checking when setting secrets to catch errors early (e.g., detecting
  *    if a value can be parsed as the expected type before storing it).
- *
- * 6. The PBKDF2 iteration count (100,000) is reasonable for 2025 but may need adjustment over time.
- *    Consider making it configurable or gradually increasing it in future versions.
  */

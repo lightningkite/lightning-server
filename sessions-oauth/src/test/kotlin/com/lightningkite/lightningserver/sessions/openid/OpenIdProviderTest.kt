@@ -484,6 +484,13 @@ class OpenIdProviderTest {
         }
     }
 
+    @Test
+    fun `generated signing keys are 4096-bit RSA`() {
+        val modulus = kotlin.io.encoding.Base64.UrlSafe.withPadding(kotlin.io.encoding.Base64.PaddingOption.ABSENT)
+            .decode(signingKey.jwk().n!!)
+        assertEquals(4096 / 8, modulus.size)
+    }
+
     // ----- redirect URIs ----------------------------------------------------------------------------------------
 
     @Test

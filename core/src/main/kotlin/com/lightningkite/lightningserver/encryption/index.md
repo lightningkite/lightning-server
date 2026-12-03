@@ -75,7 +75,7 @@ CMAC) and asymmetric (ECDSA, RSA) signature algorithms.
 ### SecureHash.kt
 
 Password hashing utilities using PBKDF2-HMAC-SHA512. Designed specifically for secure password storage with automatic
-salting and high iteration counts (100,000 iterations) to resist brute-force attacks.
+salting and high iteration counts (210,000 iterations, recorded in each hash) to resist brute-force attacks.
 
 **Key Functions:**
 

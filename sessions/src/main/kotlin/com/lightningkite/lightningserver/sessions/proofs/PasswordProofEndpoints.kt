@@ -234,8 +234,10 @@ public class PasswordProofEndpoints(
                             throw BadRequestException("User ID and code do not match")
                         }
 
+                    val upgradedHash = if (matching.hash.isOutdatedSecureHash()) input.password.secureHash() else null
                     modelInfo.table().updateOneById(matching._id, Modification {
                         it.lastUsedAt assign now
+                        if (upgradedHash != null) it.hash assign upgradedHash
                     })
 
                     serverRuntime.reportAuthEvent(AuthEvent.ProofAccepted(info, principal = subjectId, request = request))

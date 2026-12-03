@@ -43,3 +43,19 @@ public class ManySecretSources(
         return stored.value
     }
 }
+
+public operator fun SecretSource.plus(other: SecretSource): ManySecretSources {
+    return if(this is ManySecretSources) {
+        if(other is ManySecretSources) {
+            ManySecretSources(this.sources + other.sources)
+        } else {
+            ManySecretSources(this.sources + other)
+        }
+    } else {
+        if(other is ManySecretSources) {
+            ManySecretSources(listOf(this) + other.sources)
+        } else {
+            ManySecretSources(listOf(this, other))
+        }
+    }
+}
