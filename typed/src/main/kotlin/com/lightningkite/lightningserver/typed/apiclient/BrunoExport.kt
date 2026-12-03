@@ -28,7 +28,8 @@ import kotlinx.serialization.json.putJsonObject
  *
  * With a [ApiClientConfig.login], a "Log In" folder has a folder per role that proves the role's
  * [ApiClientLogin.proofs], sending each a pin and submitting it, then logs in. Running its requests in order sets
- * the selected environment's `session` and `token`; run "Token" again when the token expires.
+ * the selected environment's `session`; after that, a collection script fetches a new `token` before any request
+ * once the last one is over a minute old.
  * Without proofs, `session` is left empty to paste a session into; without a login, `token` is.
  */
 @OptIn(ExperimentalLightningServer::class)
@@ -182,7 +183,8 @@ internal fun brunoExport(apiClients: ApiClientConfig): JsonObject {
                 url = login.login.location.path.segments.brunoUrl(),
                 body = proofs.joinToString(",\n  ", "[\n  ", "\n]") { "{{${it.name}Proof}}" },
                 bearer = false,
-                afterResponse = "bru.setEnvVar(\"session\", res.body.refreshToken);",
+                // Claude: a new session needs a new token, so the next request fetches one.
+                afterResponse = "bru.setEnvVar(\"session\", res.body.refreshToken);\nbru.setEnvVar(\"tokenFetchedAt\", \"0\");",
             )
             // Claude: session and token go in the environment, so switching environments never sends another server's token.
             requests += request(
@@ -191,7 +193,7 @@ internal fun brunoExport(apiClients: ApiClientConfig): JsonObject {
                 url = login.token.location.path.segments.brunoUrl(),
                 body = "\"{{session}}\"",
                 bearer = false,
-                afterResponse = "bru.setEnvVar(\"token\", res.body);",
+                afterResponse = "bru.setEnvVar(\"token\", res.body);\nbru.setEnvVar(\"tokenFetchedAt\", String(Date.now()));",
             )
             folder(role.name, requests)
         })
@@ -202,6 +204,14 @@ internal fun brunoExport(apiClients: ApiClientConfig): JsonObject {
         put("version", "1")
         put("name", generalSettings().projectName)
         put("items", sequenced(items))
+        if (login != null) putJsonObject("root") {
+            putJsonObject("request") {
+                putJsonObject("script") {
+                    put("req", brunoTokenRefresh(login.token.location.path.segments.brunoUrl()))
+                    put("res", "")
+                }
+            }
+        }
         putJsonArray("environments") {
             for ((environment, baseUrl, color, roles) in environments) for (role in roles) addJsonObject {
                 put("name", "$environment ${role.name}")
@@ -214,6 +224,7 @@ internal fun brunoExport(apiClients: ApiClientConfig): JsonObject {
                             add("session" to "")
                         }
                         add("token" to "")
+                        if (login != null) add("tokenFetchedAt" to "0")
                     }
                     for ((name, value) in variables) addJsonObject {
                         put("name", name)
@@ -227,6 +238,27 @@ internal fun brunoExport(apiClients: ApiClientConfig): JsonObject {
         }
     }
 }
+
+// Claude: the script sets the header itself because Bruno doesn't document whether {{token}} is filled in before it runs.
+/**
+ * Returns a collection pre-request script that, like Restfox's token tag, fetches a new token from [tokenUrl]
+ * when the last one is over a minute old, then sends it on requests with bearer auth.
+ */
+private fun brunoTokenRefresh(tokenUrl: String): String = """
+    if (req.getAuthMode() === "bearer" && bru.getEnvVar("session")) {
+      if (Date.now() - Number(bru.getEnvVar("tokenFetchedAt") || 0) > 60000) {
+        const res = await bru.sendRequest({
+          method: "POST",
+          url: bru.getEnvVar("baseUrl") + "/$tokenUrl",
+          headers: { "Content-Type": "application/json" },
+          data: JSON.stringify(bru.getEnvVar("session")),
+        });
+        bru.setEnvVar("token", res.data);
+        bru.setEnvVar("tokenFetchedAt", String(Date.now()));
+      }
+      req.setHeader("Authorization", "Bearer " + bru.getEnvVar("token"));
+    }
+""".trimIndent()
 
 private fun List<PathSpec.Segment>.brunoUrl(): String = joinToString("/") {
     when (it) {
