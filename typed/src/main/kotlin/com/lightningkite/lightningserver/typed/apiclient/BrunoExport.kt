@@ -141,7 +141,7 @@ internal fun brunoExport(apiClients: ApiClientConfig): JsonObject {
                     queryParameters = function.queryParameterNames(),
                 )
             }
-            if (subfolder == null) items += requests else items += folder(subfolder, requests)
+            if (subfolder == null) items += requests else items += folder(subfolder.name, requests)
         }
         for (child in module.children) {
             val childPath = path + child.path.segments

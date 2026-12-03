@@ -103,15 +103,15 @@ internal fun restfoxExport(apiClients: ApiClientConfig): JsonObject {
     fun addModule(module: SDK.Module, path: List<PathSpec.Segment>, folderId: String?) {
         for ((subfolder, functions) in module.endpointsBySubfolder()) {
             val subfolderId = if (subfolder == null) folderId else {
-                restfoxId("folder ${subfolder.lowercase()} ${path.joinToString("/")}")
-                    .also { addFolder(it, subfolder, folderId) }
+                restfoxId("folder ${subfolder.name.lowercase()} ${path.joinToString("/")}")
+                    .also { addFolder(it, subfolder.name, folderId) }
             }
             for (function in functions) addRequest(function, path, subfolderId)
         }
         for (child in module.children) {
             val childPath = path + child.path.segments
             val childFolderId = restfoxId("folder ${childPath.joinToString("/")}")
-            // Claude: path arguments become folder variables, filled in once per folder.
+            // Path arguments become folder variables, filled in once per folder.
             val pathArguments = child.functions.flatMap { it.path.wildcards }.map { it.name }.distinct()
             addFolder(childFolderId, child.info.interfaceName.removeSuffix("Api"), folderId, pathArguments)
             addModule(child, childPath, childFolderId)
@@ -158,7 +158,7 @@ internal fun restfoxExport(apiClients: ApiClientConfig): JsonObject {
                         put("token", "")
                         return@putJsonObject
                     }
-                    // Claude: Restfox caches a response per request, so every environment needs its own login chain.
+                    // Restfox caches a response per request, so every environment needs its own login chain.
                     val folderId = restfoxId("folder session $name")
                     addFolder(folderId, name, authFolderId)
                     val proofs = login.proofsFor(role)

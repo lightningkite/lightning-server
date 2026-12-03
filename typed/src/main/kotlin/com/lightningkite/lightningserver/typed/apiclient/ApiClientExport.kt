@@ -4,6 +4,10 @@ import com.lightningkite.lightningserver.definition.Runtime
 import com.lightningkite.lightningserver.definition.generalSettings
 import com.lightningkite.lightningserver.http.HttpHandler
 import com.lightningkite.lightningserver.pathing.PathSpec0
+import com.lightningkite.lightningserver.typed.apiclient.EndpointSubfolder.Denormalization
+import com.lightningkite.lightningserver.typed.apiclient.EndpointSubfolder.Destructive
+import com.lightningkite.lightningserver.typed.apiclient.EndpointSubfolder.Extra
+import com.lightningkite.lightningserver.typed.apiclient.EndpointSubfolder.Modify
 import com.lightningkite.lightningserver.typed.sdk.SDK
 import com.lightningkite.lightningserver.typed.sdk.isUnit
 import kotlinx.serialization.KSerializer
@@ -25,6 +29,9 @@ public data class ApiClientEnvironment(
     val color: String,
     val roles: List<ApiClientRole> = listOf(ApiClientRole.User, ApiClientRole.Admin),
 ) {
+    init {
+        require(Regex("#[0-9a-fA-F]{6}").matches(color)) { "color must be a CSS hex color like #0010ff, not $color" }
+    }
     public companion object {
         public fun Local(baseUrl: String): ApiClientEnvironment = ApiClientEnvironment("Local", baseUrl, "#0010ff")
         public fun Dev(baseUrl: String): ApiClientEnvironment = ApiClientEnvironment("Dev", baseUrl, "#00c853")
@@ -94,7 +101,7 @@ internal fun ApiClientLogin.proofsFor(role: ApiClientRole): List<ApiClientProof>
     return chosen
 }
 
-// Claude: short names are acronyms, so "sms" reads as "SMS" and "email" as "Email".
+// Short names are acronyms, so "sms" reads as "SMS" and "email" as "Email".
 internal fun ApiClientProof.label(): String =
     if (name.length <= 3) name.uppercase() else name.replaceFirstChar { it.uppercase() }
 
@@ -105,8 +112,8 @@ internal fun ApiClientProof.label(): String =
  * Denormalization and Destructive, each only if it has endpoints. Every request that changes data sits in
  * Modify or Destructive.
  */
-internal fun SDK.Module.endpointsBySubfolder(): List<Pair<String?, List<SDK.Function.Endpoint>>> {
-    // Claude: sortedBy is stable, so custom endpoints keep their declared order after the model endpoints.
+internal fun SDK.Module.endpointsBySubfolder(): List<Pair<EndpointSubfolder?, List<SDK.Function.Endpoint>>> {
+    // SortedBy is stable, so custom endpoints keep their declared order after the model endpoints.
     val bySubfolder = functions
         .filterIsInstance<SDK.Function.Endpoint>()
         .sortedBy { function ->
@@ -115,12 +122,15 @@ internal fun SDK.Module.endpointsBySubfolder(): List<Pair<String?, List<SDK.Func
         }
         .groupBy { function ->
             val summary = function.handler.summary
-            if (function.endpoint.method.toString() == "DELETE" || "delete" in summary.lowercase()) "Destructive"
+            if (function.endpoint.method.toString() == "DELETE" || "delete" in summary.lowercase()) Destructive
             else ENDPOINT_SUBFOLDERS.firstOrNull { it.first == summary }?.second
         }
-    return listOf(null, "Extra", "Modify", "Denormalization", "Destructive")
+    return (listOf(null) + EndpointSubfolder.entries)
         .mapNotNull { subfolder -> bySubfolder[subfolder]?.let { subfolder to it } }
 }
+
+/** A folder within a module's folder that clients put some of its endpoints in, listed in the order they show. */
+internal enum class EndpointSubfolder { Extra, Modify, Denormalization, Destructive }
 
 /**
  * Returns the JSON body to send to this endpoint, or `null` if it takes none.
@@ -158,7 +168,7 @@ internal fun SDK.Function.Endpoint.queryParameterNames(): List<String> {
  *
  * A `null` subfolder keeps the endpoint in its module's folder. Redundant writes stay in Modify.
  */
-internal val ENDPOINT_SUBFOLDERS: List<Pair<String, String?>> = listOf(
+internal val ENDPOINT_SUBFOLDERS: List<Pair<String, EndpointSubfolder?>> = listOf(
     "Detail" to null,
     "List" to null,
     "Query" to null,
@@ -166,23 +176,23 @@ internal val ENDPOINT_SUBFOLDERS: List<Pair<String, String?>> = listOf(
     "Group Count" to null,
     "Aggregate" to null,
     "Group Aggregate" to null,
-    "QueryPartial" to "Extra",
-    "Text Query" to "Extra",
-    "Group Count 2" to "Extra",
-    "Group Aggregate 2" to "Extra",
-    "Default" to "Extra",
-    "Permissions" to "Extra",
-    "Insert" to "Modify",
-    "Insert Bulk" to "Modify",
-    "Upsert" to "Modify",
-    "Modify" to "Modify",
-    "Bulk Modify" to "Modify",
-    "Replace" to "Modify",
-    "Bulk Replace" to "Modify",
-    "Simplified Modify" to "Modify",
-    "Modify with Diff" to "Modify",
-    "Delete" to "Destructive",
-    "Bulk Delete" to "Destructive",
-    "Refresh Denormalizations" to "Denormalization",
-    "Refresh All Denormalizations" to "Denormalization",
+    "QueryPartial" to Extra,
+    "Text Query" to Extra,
+    "Group Count 2" to Extra,
+    "Group Aggregate 2" to Extra,
+    "Default" to Extra,
+    "Permissions" to Extra,
+    "Insert" to Modify,
+    "Insert Bulk" to Modify,
+    "Upsert" to Modify,
+    "Modify" to Modify,
+    "Bulk Modify" to Modify,
+    "Replace" to Modify,
+    "Bulk Replace" to Modify,
+    "Simplified Modify" to Modify,
+    "Modify with Diff" to Modify,
+    "Delete" to Destructive,
+    "Bulk Delete" to Destructive,
+    "Refresh Denormalizations" to Denormalization,
+    "Refresh All Denormalizations" to Denormalization,
 )
