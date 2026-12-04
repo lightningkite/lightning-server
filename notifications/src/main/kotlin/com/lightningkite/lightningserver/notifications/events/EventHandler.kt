@@ -3,7 +3,6 @@ package com.lightningkite.lightningserver.notifications.events
 import com.lightningkite.lightningserver.LightningServerDsl
 import com.lightningkite.lightningserver.definition.Task
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
-import com.lightningkite.lightningserver.notifications.events.EventRegistry.Companion.eventsRegistry
 import com.lightningkite.lightningserver.runtime.ServerRuntime
 import com.lightningkite.lightningserver.runtime.invoke
 import com.lightningkite.lightningserver.typed.ModelInfo
@@ -21,6 +20,9 @@ import kotlin.time.Duration.Companion.minutes
  * @param E The event type this handler accepts, such as [EventType] or an application enum
  */
 public interface EventHandler<E> {
+    /** Finds this handler's [EventRegistry] in server extensions; [event] registers into it. */
+    public val eventsKey: EventRegistry.Key<E>
+
     context(runtime: ServerRuntime)
     public suspend fun <T : HasId<ID>, ID : Comparable<ID>> handle(event: Event<E, T, ID>)
 }
@@ -99,7 +101,7 @@ public class EventLauncher<E, H : EventHandler<E>, T : HasId<ID>, ID : Comparabl
  *
  * Otherwise the same as the overload taking a name, which uses [EventType].
  *
- * @param type The event type value; its `toString()` is the event's name and must be unique on the server
+ * @param type The event type value; its `toString()` is the event's name and must be unique within this handler
  */
 @Suppress("DSL_MARKER_APPLIED_TO_WRONG_TARGET")
 @LightningServerDsl
@@ -112,7 +114,7 @@ public fun <E, HANDLER : EventHandler<E>, T : HasId<ID>, ID : Comparable<ID>> HA
 ): EventLauncher<E, HANDLER, T, ID> {
     val definition = EventDefinition(type, info)
 
-    builder.eventsRegistry.register(definition)
+    builder.extensions[eventsKey].register(definition)
 
     additionalSetup(definition)
 

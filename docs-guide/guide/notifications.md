@@ -443,13 +443,11 @@ Generate new private key); keep it out of the repository.
 
 ## Gotchas
 
-- **Event names are unique per server** and become task paths; renaming an event (or an enum constant used as one)
+- **Event names are unique per handler** and become task paths; renaming an event (or an enum constant used as one)
   orphans stored subscriptions and queued tasks under the old name.
 - **Errors while handling an event are logged, not thrown**, so a failing subscription or content function produces
   no notifications and only a log line.
 - **A failed send is not retried.**  The refresh task looks only at notifications that came due since its last run.
-- **One `NotificationEndpoints` per server.**  Registration checks cover every event in the server, so a second
-  handler with its own provider fails them.
 
 ## Next
 

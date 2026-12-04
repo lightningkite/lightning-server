@@ -7,9 +7,7 @@ import com.lightningkite.lightningserver.definition.builder.MapRegistry
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
 import com.lightningkite.lightningserver.notifications.*
 import com.lightningkite.lightningserver.notifications.events.*
-import com.lightningkite.lightningserver.notifications.events.EventRegistry.Companion.events
 import com.lightningkite.lightningserver.runtime.ServerRuntime
-import com.lightningkite.lightningserver.runtime.serverRuntime
 import com.lightningkite.lightningserver.typed.*
 import com.lightningkite.services.database.*
 import io.github.oshai.kotlinlogging.KLogger
@@ -89,7 +87,7 @@ public class FullyCustomizableSubscriptionsWithAuth<AUTH : HasId<*>?, USER : Has
             override suspend fun table(auth: AuthAccess<AUTH>): Table<NotificationEventSubscription<UID>> =
                 info.table(auth)
                     .interceptCreate { subscription ->
-                        val type = server.server.events[subscription._id.event]
+                        val type = defaultSubscriptions[subscription._id.event]?.eventType
                             ?: throw BadRequestException("EventType '${subscription._id.event}' not found.")
 
                         try {
@@ -165,6 +163,8 @@ public class FullyCustomizableSubscriptionsWithAuth<AUTH : HasId<*>?, USER : Has
         }
 
     private val defaultSubscriptions = MapRegistry<EventType.Name, DefaultSubscription<USER, UID, *>>()
+
+    override val registeredEvents: Set<EventType.Name> get() = defaultSubscriptions.keys
 
     /**
      * Retrieves the default subscription generator for an event type.
@@ -350,15 +350,6 @@ public class FullyCustomizableSubscriptionsWithAuth<AUTH : HasId<*>?, USER : Has
         users.registerChangeListener { updateDefaultSubscriptions(it.changes, null) }
     }
 
-    init {
-        buildCheck { definition ->
-            val registry = definition.events
-            require(defaultSubscriptions.keys.containsAll(registry.keys)) {
-                val missing = registry.keys - defaultSubscriptions.keys
-                "Default subscriptions are missing for (${missing.size}) event definitions: $missing"
-            }
-        }
-    }
 
     context(_: ServerRuntime)
     private suspend fun <T : HasId<*>, AUTH : HasId<*>?> EventDefinition<*, T, *>.readPermissions(

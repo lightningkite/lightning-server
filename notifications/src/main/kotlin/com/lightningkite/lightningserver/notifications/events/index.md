@@ -22,7 +22,7 @@ Server-side implementation for type-safe event handling in the notification syst
 
 ### EventRegistry.kt
 
-- **EventRegistry**: The registry of every event definition on the server
+- **EventRegistry**: The event definitions one `EventHandler` handles. Each handler has its own `EventRegistry.Key`; `event(...)` registers into the declaring builder's extensions, and the built server holds the sealed, merged map
 
 ### EventEndpoints.kt
 

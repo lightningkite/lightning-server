@@ -4,7 +4,6 @@ import com.lightningkite.lightningserver.auth.*
 import com.lightningkite.lightningserver.definition.builder.MapRegistry
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
 import com.lightningkite.lightningserver.notifications.events.*
-import com.lightningkite.lightningserver.notifications.events.EventRegistry.Companion.events
 import com.lightningkite.lightningserver.notifications.subscriptions.*
 import com.lightningkite.lightningserver.runtime.*
 import com.lightningkite.lightningserver.typed.ModelInfo
@@ -105,6 +104,8 @@ public open class NotificationEndpoints<
     internal val logger: KLogger =
         KotlinLogging.logger("com.lightningkite.lightningserver.notifications.NotificationEndpoints")
 
+    override val eventsKey: EventRegistry.Key<E> = EventRegistry.Key()
+
     /**
      * Registry for content generators that transform events into notification content.
      * Use the [content] extension function on [EventDefinition] to register generators.
@@ -112,6 +113,17 @@ public open class NotificationEndpoints<
     public val content: ContentRegistry<E, USER, UID, CONTENT> = path.path("content") include ContentRegistry()
 
     init {
+        buildCheck { definition ->
+            val names = definition.extensions[eventsKey].orEmpty().values.map { it.name }
+            val missingContent = names - content.registeredEvents
+            require(missingContent.isEmpty()) {
+                "Content is missing for (${missingContent.size}) event definitions: $missingContent"
+            }
+            val missingSubscriptions = names - subscriptions.registeredEvents
+            require(missingSubscriptions.isEmpty()) {
+                "Subscriptions are missing for (${missingSubscriptions.size}) event definitions: $missingSubscriptions"
+            }
+        }
         (dispatcher as? ServerBuilder)?.let { path.include(it) }
         (subscriptions as? ServerBuilder)?.let {
             path.path("subscriptions").module(it.withSdkInfo("SubscriptionsApi", "subscriptions"))
@@ -169,6 +181,7 @@ public open class NotificationEndpoints<
      */
     public open val eventEndpoints: EventEndpoints<E, HasId<*>> =
         path.path("events") module EventEndpoints(
+            eventsKey = eventsKey,
             eventSerializer = eventSerializer,
             auth = AuthRequirement.Authenticated(scopes = setOf(RequiredScope("events"))),
             permissions = {
@@ -198,6 +211,9 @@ public open class NotificationEndpoints<
      * @see FullyCustomizableSubscriptions
      */
     public interface Subscriptions<USER : HasId<UID>, UID : Comparable<UID>> {
+        /** The names of the events this has subscribers for. */
+        public val registeredEvents: Set<EventType.Name>
+
         /**
          * Returns the list of users who should be notified about the given event.
          *
@@ -251,6 +267,9 @@ public open class NotificationEndpoints<
         private val contentGenerators =
             MapRegistry<EventType.Name, suspend context(ServerRuntime) (Event<*, *, *>) -> (USER) -> CONTENT>()
 
+        /** The names of the events this has content for. */
+        public val registeredEvents: Set<EventType.Name> get() = contentGenerators.keys
+
         /**
          * Retrieves the content generator for an event and produces user-specific content.
          *
@@ -284,16 +303,6 @@ public open class NotificationEndpoints<
                 event.name,
                 generator as suspend context(ServerRuntime) (Event<*, *, *>) -> (USER) -> CONTENT
             )
-        }
-
-        init {
-            buildCheck { definition ->
-                val registry = definition.events
-                require(contentGenerators.keys.containsAll(registry.keys)) {
-                    val missing = registry.keys - contentGenerators.keys
-                    "Content is missing for (${missing.size}) event definitions: $missing"
-                }
-            }
         }
     }
 }

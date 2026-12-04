@@ -32,21 +32,30 @@ import kotlin.uuid.Uuid
 @Serializable
 enum class AppEvent { ModelCreated }
 
+@Serializable
+sealed interface MyEvents {
+    @Serializable
+    enum class GroupA : MyEvents { First, Second }
+
+    @Serializable
+    enum class GroupB : MyEvents { First, Second }
+}
+
 private abstract class EnumDispatcher(
-    info: ModelInfo<*, Notification<AppEvent, Uuid, String>, Uuid>,
+    info: ModelInfo<*, Notification<MyEvents, Uuid, String>, Uuid>,
     cache: Runtime<Cache>,
     database: Runtime<Database>,
     users: ModelInfo<*, TestUser, Uuid>,
     email: Runtime<EmailService>,
     sms: Runtime<SMS>,
-) : NotificationBulkDispatcher<AppEvent, TestUser, Uuid, String>(
+) : NotificationBulkDispatcher<MyEvents, TestUser, Uuid, String>(
     info = info,
     cache = cache,
     database = database,
     users = users,
     email = email,
     sms = sms,
-    eventSerializer = AppEvent.serializer(),
+    eventSerializer = MyEvents.serializer(),
     contentSerializer = String.serializer(),
 ) {
     context(server: ServerRuntime)
@@ -64,7 +73,7 @@ private abstract class EnumDispatcher(
     context(runtime: ServerRuntime)
     override suspend fun makeEmailNotifications(
         user: TestUser,
-        notifications: List<Notification<AppEvent, Uuid, String>>,
+        notifications: List<Notification<MyEvents, Uuid, String>>,
     ): List<Email> = notifications.map {
         Email(subject = it.content, to = listOf(EmailAddressWithName(user.email)), plainText = it.content)
     }
@@ -72,13 +81,13 @@ private abstract class EnumDispatcher(
     context(runtime: ServerRuntime)
     override suspend fun makeSmsNotifications(
         user: TestUser,
-        notifications: List<Notification<AppEvent, Uuid, String>>,
+        notifications: List<Notification<MyEvents, Uuid, String>>,
     ): List<String> = notifications.map { it.content }
 
     context(runtime: ServerRuntime)
     override suspend fun makePushNotifications(
         user: TestUser,
-        notifications: List<Notification<AppEvent, Uuid, String>>,
+        notifications: List<Notification<MyEvents, Uuid, String>>,
     ): List<NotificationData> = emptyList()
 }
 
@@ -109,13 +118,13 @@ class EnumEventTypeTest {
         )
 
         val handler = path include NotificationEndpoints(
-            eventSerializer = AppEvent.serializer(),
+            eventSerializer = MyEvents.serializer(),
             users = NonCustomServer.userInfo,
             dispatcher = Dispatcher,
             subscriptions = NonCustomizableSubscriptions(),
         )
 
-        val modelCreated = handler.event(AppEvent.ModelCreated, NonCustomServer.modelInfo) { type ->
+        val modelCreated = handler.event(MyEvents.GroupA.First, NonCustomServer.modelInfo) { type ->
             type.subscribed { event -> setOf(event.subject.ownerId) }
             type.content { event -> { _ -> "Created: ${event.subject.name}" } }
         }
@@ -166,7 +175,7 @@ class EnumEventTypeTest {
         )
 
         val handler = path include NotificationEndpoints(
-            eventSerializer = AppEvent.serializer(),
+            eventSerializer = MyEvents.serializer(),
             users = FreqServer.userInfo,
             dispatcher = Dispatcher,
             subscriptions = FrequencyCustomizableSubscriptions<TestUser, Uuid>(

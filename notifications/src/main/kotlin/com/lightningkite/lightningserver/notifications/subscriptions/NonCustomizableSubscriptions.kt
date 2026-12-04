@@ -4,9 +4,7 @@ import com.lightningkite.lightningserver.definition.builder.MapRegistry
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
 import com.lightningkite.lightningserver.notifications.*
 import com.lightningkite.lightningserver.notifications.events.*
-import com.lightningkite.lightningserver.notifications.events.EventRegistry.Companion.events
 import com.lightningkite.lightningserver.runtime.ServerRuntime
-import com.lightningkite.lightningserver.runtime.serverRuntime
 import com.lightningkite.services.database.HasId
 
 private typealias SendMethodsGenerator<UID, T, ID> = suspend context(ServerRuntime) (Event<*, T, ID>) -> List<ScheduledSendMethods<UID>>
@@ -37,6 +35,8 @@ public class NonCustomizableSubscriptions<USER : HasId<UID>, UID : Comparable<UI
 //    private val logger: KLogger = KotlinLogging.logger("com.lightningkite.lightningserver.notifications.subscriptions.NonCustomizableSubscriptions")
 
     private val eventListeners = MapRegistry<EventType.Name, SendMethodsGenerator<UID, *, *>>()
+
+    override val registeredEvents: Set<EventType.Name> get() = eventListeners.keys
 
     /**
      * Registers an event listener with full control over subscription configuration.
@@ -102,15 +102,6 @@ public class NonCustomizableSubscriptions<USER : HasId<UID>, UID : Comparable<UI
         return interested(event)
     }
 
-    init {
-        buildCheck { definition ->
-            val registry = definition.events
-            require(eventListeners.keys.containsAll(registry.keys)) {
-                val missing = registry.keys - eventListeners.keys
-                "Subscriptions are missing for (${missing.size}) event definitions: $missing"
-            }
-        }
-    }
 }
 
 /**

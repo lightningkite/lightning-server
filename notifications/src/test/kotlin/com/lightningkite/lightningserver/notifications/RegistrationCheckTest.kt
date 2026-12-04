@@ -12,10 +12,11 @@ import com.lightningkite.services.email.EmailService
 import com.lightningkite.services.sms.SMS
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.uuid.Uuid
 
-/** Events are registered on the module that declares them, so the handler's checks must see the whole server. */
+/** Events declared from another module still register on their handler, so its checks see them. */
 class RegistrationCheckTest {
     private class TestServer(content: Boolean, subscribers: Boolean) : ServerBuilder() {
         val database = setting("database", Database.Settings())
@@ -51,6 +52,16 @@ class RegistrationCheckTest {
     @Test
     fun completeRegistrationBuilds() {
         TestServer(content = true, subscribers = true).build()
+    }
+
+    @Test
+    fun registeringAfterBuildDoesNotReachTheBuiltServer() {
+        val server = TestServer(content = true, subscribers = true)
+        val built = server.build()
+        with(server) {
+            server.handler.event("Late", server.modelInfo) { _: EventDefinition<String, TestModel, Uuid> -> }
+        }
+        assertEquals(listOf("Model Created"), built.extensions[server.handler.eventsKey]!!.keys.toList())
     }
 
     @Test

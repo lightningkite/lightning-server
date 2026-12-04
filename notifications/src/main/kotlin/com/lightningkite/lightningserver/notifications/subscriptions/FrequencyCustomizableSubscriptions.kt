@@ -10,10 +10,8 @@ import com.lightningkite.lightningserver.http.get
 import com.lightningkite.lightningserver.http.post
 import com.lightningkite.lightningserver.notifications.*
 import com.lightningkite.lightningserver.notifications.events.*
-import com.lightningkite.lightningserver.notifications.events.EventRegistry.Companion.events
 import com.lightningkite.lightningserver.pathing.*
 import com.lightningkite.lightningserver.runtime.ServerRuntime
-import com.lightningkite.lightningserver.runtime.serverRuntime
 import com.lightningkite.lightningserver.typed.*
 import com.lightningkite.services.database.*
 import io.github.oshai.kotlinlogging.KLogger
@@ -86,6 +84,8 @@ public class FrequencyCustomizableSubscriptions<USER : HasId<UID>, UID : Compara
 
     private val eventListeners = MapRegistry<EventType.Name, Subscriptions<UID, *, *>>()
 
+    override val registeredEvents: Set<EventType.Name> get() = eventListeners.keys
+
     /**
      * Registers an event listener that determines interested users and default frequencies.
      *
@@ -143,16 +143,6 @@ public class FrequencyCustomizableSubscriptions<USER : HasId<UID>, UID : Compara
             emptyList()
         }
 
-    init {
-        buildCheck { definition ->
-            val registry = definition.events
-
-            require(eventListeners.keys.containsAll(registry.keys)) {
-                val missing = registry.keys - eventListeners.keys
-                "Subscriptions are missing for (${missing.size}) event definitions: $missing"
-            }
-        }
-    }
 
     /**
      * REST and WebSocket endpoints for managing delivery frequency preferences.
@@ -178,7 +168,7 @@ public class FrequencyCustomizableSubscriptions<USER : HasId<UID>, UID : Compara
             inputType = Unit.serializer(),
             outputType = returnTypeSerializer,
             implementation = { _: Unit ->
-                val def = serverRuntime.server.events[request.arg1] ?: throw NotFoundException()
+                val subscribers = eventListeners[request.arg1] ?: throw NotFoundException()
 
                 info.table(this)
                     .get(UserEventType(auth.id, request.arg1))
@@ -186,7 +176,7 @@ public class FrequencyCustomizableSubscriptions<USER : HasId<UID>, UID : Compara
                         return@explicitApiHttpHandler it.isDefault(false)
                     }
 
-                val default = getSubscribers(def).toSendMethods(auth.id)
+                val default = subscribers.toSendMethods(auth.id)
 
                 if (!info.permissions(this).read(default)) throw NotFoundException()
 
@@ -202,16 +192,14 @@ public class FrequencyCustomizableSubscriptions<USER : HasId<UID>, UID : Compara
             inputType = Query.serializer(info.serializer),
             outputType = ListSerializer(returnTypeSerializer),
             implementation = { query: Query<NotificationSendMethods<UID>> ->
-                val events = serverRuntime.server.events
-
                 val specified = info.table(this).query(query).map { it.isDefault(false) }.toList()
 
-                val missing = events.keys - specified.mapTo(HashSet()) { it.subscription._id.event }
+                val missing = eventListeners.keys - specified.mapTo(HashSet()) { it.subscription._id.event }
 
                 val defaults = if (missing.isNotEmpty()) {
                     val permissions = info.permissions(this)
                     missing.mapNotNull { name ->
-                        getSubscribers(events.getValue(name))
+                        eventListeners.getValue(name)
                             .toSendMethods(auth.id)
                             .takeIf { permissions.read(it) }
                             ?.let(permissions::mask)
