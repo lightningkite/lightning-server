@@ -1,7 +1,9 @@
 // by Claude
 package com.lightningkite.lightningserver.notifications
 
+import kotlinx.serialization.builtins.serializer
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
+import com.lightningkite.lightningserver.notifications.events.EventDefinition
 import com.lightningkite.lightningserver.notifications.events.event
 import com.lightningkite.lightningserver.notifications.subscriptions.NonCustomizableSubscriptions
 import com.lightningkite.lightningserver.notifications.subscriptions.subscribed
@@ -51,13 +53,14 @@ class NotificationBatchingTest {
         )
 
         val handler = path include NotificationEndpoints(
+            String.serializer(),
             Server.userInfo,
             Dispatcher,
             NonCustomizableSubscriptions()
         )
 
         // All channels immediate
-        val allImmediate = handler.event("All Immediate", Server.modelInfo) { notif ->
+        val allImmediate = handler.event("All Immediate", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
                 email = Frequency.immediately(),
                 sms = Frequency.immediately(),
@@ -72,7 +75,7 @@ class NotificationBatchingTest {
         }
 
         // Email delayed, others immediate
-        val emailDelayed = handler.event("Email Delayed", Server.modelInfo) { notif ->
+        val emailDelayed = handler.event("Email Delayed", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
                 email = Frequency.delayed(1.hours),
                 sms = Frequency.immediately(),
@@ -87,7 +90,7 @@ class NotificationBatchingTest {
         }
 
         // All channels delayed
-        val allDelayed = handler.event("All Delayed", Server.modelInfo) { notif ->
+        val allDelayed = handler.event("All Delayed", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
                 email = Frequency.delayed(1.hours),
                 sms = Frequency.delayed(1.hours),
@@ -102,7 +105,7 @@ class NotificationBatchingTest {
         }
 
         // Email only
-        val emailOnly = handler.event("Email Only", Server.modelInfo) { notif ->
+        val emailOnly = handler.event("Email Only", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
                 email = Frequency.immediately(),
                 sms = null,
@@ -117,7 +120,7 @@ class NotificationBatchingTest {
         }
 
         // SMS only
-        val smsOnly = handler.event("SMS Only", Server.modelInfo) { notif ->
+        val smsOnly = handler.event("SMS Only", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
                 email = null,
                 sms = Frequency.immediately(),
@@ -132,7 +135,7 @@ class NotificationBatchingTest {
         }
 
         // InApp only
-        val inAppOnly = handler.event("InApp Only", Server.modelInfo) { notif ->
+        val inAppOnly = handler.event("InApp Only", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
                 email = null,
                 sms = null,

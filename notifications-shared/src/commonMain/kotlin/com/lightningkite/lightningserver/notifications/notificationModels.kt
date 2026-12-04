@@ -164,6 +164,7 @@ public data class SendInfo(
  *
  * The database indexes on [user] and [sendAt] to efficiently query pending notifications.
  *
+ * @param E The event type; [com.lightningkite.lightningserver.notifications.events.EventType] unless the application supplies its own
  * @param UID The type of user identifier
  * @param CONTENT The type of notification content (application-specific)
  * @property _id Unique identifier for this notification
@@ -178,9 +179,9 @@ public data class SendInfo(
  * @property inApp In-app notification delivery info, or null if in-app is disabled
  */
 @Queryable
-public data class Notification<UID, CONTENT>(
+public data class Notification<E, UID, CONTENT>(
     override val _id: Uuid = Uuid.random(),
-    val event: EventData,
+    val event: EventData<E>,
     @Index val user: UID,
     val content: CONTENT,
     val createdAt: Instant,

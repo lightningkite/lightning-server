@@ -5,6 +5,9 @@ import com.lightningkite.lightningserver.NotFoundException
 import com.lightningkite.lightningserver.auth.*
 import com.lightningkite.lightningserver.definition.builder.*
 import com.lightningkite.lightningserver.notifications.*
+import com.lightningkite.lightningserver.notifications.events.EventDefinition
+import com.lightningkite.lightningserver.notifications.events.EventType
+import com.lightningkite.lightningserver.notifications.events.EventType.Name
 import com.lightningkite.lightningserver.notifications.events.event
 import com.lightningkite.lightningserver.notifications.subscriptions.*
 import com.lightningkite.lightningserver.runtime.ServerRuntime
@@ -84,7 +87,7 @@ object ShopServer : ServerBuilder() {
         signals = { table -> table.postCreate { ShopNotifications.shipped(it) } },
     )
 
-    val notificationInfo = database.modelInfo<Customer, Notification<Uuid, Alert>, Uuid>(
+    val notificationInfo = database.modelInfo<Customer, Notification<EventType, Uuid, Alert>, Uuid>(
         auth = CustomerAuth.require(),
         tableName = "Notification",
         permissions = { ModelPermissions(read = Condition { it.user eq auth.id }) },
@@ -95,11 +98,12 @@ object ShopServer : ServerBuilder() {
 // endregion notify-server
 
 // region notify-dispatcher
-object ShopDispatcher : NotificationBulkDispatcher<Customer, Uuid, Alert>(
+object ShopDispatcher : NotificationBulkDispatcher<EventType, Customer, Uuid, Alert>(
     info = ShopServer.notificationInfo,
     cache = ShopServer.cache,
     database = ShopServer.database,
     users = ShopServer.customers,
+    eventSerializer = EventType.serializer(),
     contentSerializer = Alert.serializer(),
     email = ShopServer.email,
     sms = ShopServer.sms,
@@ -120,7 +124,7 @@ object ShopDispatcher : NotificationBulkDispatcher<Customer, Uuid, Alert>(
     }
 
     context(runtime: ServerRuntime)
-    override suspend fun makeEmailNotifications(user: Customer, notifications: List<Notification<Uuid, Alert>>): List<Email> =
+    override suspend fun makeEmailNotifications(user: Customer, notifications: List<Notification<EventType, Uuid, Alert>>): List<Email> =
         listOf(
             Email(
                 subject = notifications.singleOrNull()?.content?.title ?: "${notifications.size} updates",
@@ -130,11 +134,11 @@ object ShopDispatcher : NotificationBulkDispatcher<Customer, Uuid, Alert>(
         )
 
     context(runtime: ServerRuntime)
-    override suspend fun makeSmsNotifications(user: Customer, notifications: List<Notification<Uuid, Alert>>): List<String> =
+    override suspend fun makeSmsNotifications(user: Customer, notifications: List<Notification<EventType, Uuid, Alert>>): List<String> =
         notifications.map { it.content.body }
 
     context(runtime: ServerRuntime)
-    override suspend fun makePushNotifications(user: Customer, notifications: List<Notification<Uuid, Alert>>): List<NotificationData> =
+    override suspend fun makePushNotifications(user: Customer, notifications: List<Notification<EventType, Uuid, Alert>>): List<NotificationData> =
         notifications.map { NotificationData(notification = PushNotification(title = it.content.title, body = it.content.body)) }
 }
 // endregion notify-dispatcher
@@ -142,12 +146,13 @@ object ShopDispatcher : NotificationBulkDispatcher<Customer, Uuid, Alert>(
 // region notify-events
 object ShopNotifications : ServerBuilder() {
     val handler = path include NotificationEndpoints(
+        eventSerializer = EventType.serializer(),
         users = ShopServer.customers,
         dispatcher = ShopDispatcher,
         subscriptions = NonCustomizableSubscriptions(),
     )
 
-    val shipped = handler.event("Shipment Sent", ShopServer.shipments) { event ->
+    val shipped = handler.event(EventType(Name("Shipment Sent"), emptySet<String>()), ShopServer.shipments, 5.minutes) { event: EventDefinition<EventType, Shipment, Uuid> ->
         event.subscribed(sms = null) { occurrence -> setOf(occurrence.subject.customer) }
         event.content { occurrence ->
             val tracking = occurrence.subject.trackingNumber

@@ -1,9 +1,11 @@
 // by Claude
 package com.lightningkite.lightningserver.notifications.subscriptions
 
+import kotlinx.serialization.builtins.serializer
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
 import com.lightningkite.lightningserver.notifications.*
 import com.lightningkite.lightningserver.notifications.events.Event
+import com.lightningkite.lightningserver.notifications.events.EventDefinition
 import com.lightningkite.lightningserver.notifications.events.event
 import com.lightningkite.lightningserver.runtime.test.execute
 import com.lightningkite.lightningserver.runtime.test.test
@@ -17,6 +19,7 @@ import com.lightningkite.services.email.TestEmailService
 import com.lightningkite.services.sms.SMS
 import com.lightningkite.services.sms.TestSMS
 import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.TimeZone
 import kotlin.test.*
 import kotlin.uuid.Uuid
 
@@ -49,13 +52,14 @@ class NonCustomizableSubscriptionsTest {
         )
 
         val handler = path include NotificationEndpoints(
+            String.serializer(),
             Server.userInfo,
             Dispatcher,
             NonCustomizableSubscriptions()
         )
 
         // Event that notifies model owner - for isolated testing
-        val modelCreated = handler.event("Model Created", Server.modelInfo) { notif ->
+        val modelCreated = handler.event("Model Created", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
                 email = Frequency.immediately(),
                 sms = Frequency.immediately(),
@@ -69,9 +73,9 @@ class NonCustomizableSubscriptionsTest {
             }
         }
 
-        val modelDeleted = handler.event("Model Deleted", Server.modelInfo) { notif ->
+        val modelDeleted = handler.event("Model Deleted", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
-                email = Frequency.daily(9, 0, kotlinx.datetime.TimeZone.UTC),
+                email = Frequency.daily(9, 0, TimeZone.UTC),
                 sms = null,
                 push = Frequency.immediately(),
                 inApp = Frequency.immediately()

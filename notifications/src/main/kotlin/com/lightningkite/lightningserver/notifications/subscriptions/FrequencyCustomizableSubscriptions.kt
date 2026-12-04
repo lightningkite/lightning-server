@@ -10,10 +10,8 @@ import com.lightningkite.lightningserver.http.get
 import com.lightningkite.lightningserver.http.post
 import com.lightningkite.lightningserver.notifications.*
 import com.lightningkite.lightningserver.notifications.events.*
-import com.lightningkite.lightningserver.notifications.events.EventRegistry.Companion.events
 import com.lightningkite.lightningserver.pathing.*
 import com.lightningkite.lightningserver.runtime.ServerRuntime
-import com.lightningkite.lightningserver.runtime.serverRuntime
 import com.lightningkite.lightningserver.typed.*
 import com.lightningkite.services.database.*
 import io.github.oshai.kotlinlogging.KLogger
@@ -68,12 +66,12 @@ public class FrequencyCustomizableSubscriptions<USER : HasId<UID>, UID : Compara
         KotlinLogging.logger("com.lightningkite.lightningserver.notifications.subscriptions.FrequencyCustomizableSubscriptions")
 
     public data class Subscriptions<UID : Comparable<UID>, T : HasId<ID>, ID : Comparable<ID>>(
-        val eventType: EventDefinition<T, *>,
+        val eventType: EventDefinition<*, T, *>,
         val defaultEmail: Frequency? = Frequency.immediately(),
         val defaultSms: Frequency? = Frequency.immediately(),
         val defaultPush: Frequency? = Frequency.immediately(),
         val defaultInApp: Frequency? = Frequency.immediately(),
-        val interested: suspend context(ServerRuntime) (Event<T, ID>) -> Set<UID>,
+        val interested: suspend context(ServerRuntime) (Event<*, T, ID>) -> Set<UID>,
     ) {
         public fun toSendMethods(user: UID): NotificationSendMethods<UID> = NotificationSendMethods(
             UserEventType(user, eventType.name),
@@ -85,6 +83,8 @@ public class FrequencyCustomizableSubscriptions<USER : HasId<UID>, UID : Compara
     }
 
     private val eventListeners = MapRegistry<EventType.Name, Subscriptions<UID, *, *>>()
+
+    override val registeredEvents: Set<EventType.Name> get() = eventListeners.keys
 
     /**
      * Registers an event listener that determines interested users and default frequencies.
@@ -102,12 +102,12 @@ public class FrequencyCustomizableSubscriptions<USER : HasId<UID>, UID : Compara
      * @param interested Function that returns the set of user IDs interested in the event
      */
     public fun <T : HasId<ID>, ID : Comparable<ID>> setSubscribers(
-        type: EventDefinition<T, ID>,
+        type: EventDefinition<*, T, ID>,
         defaultEmail: Frequency? = this.defaultEmail,
         defaultSms: Frequency? = this.defaultSms,
         defaultPush: Frequency? = this.defaultPush,
         defaultInApp: Frequency? = this.defaultInApp,
-        interested: suspend context(ServerRuntime) (Event<T, ID>) -> Set<UID>,
+        interested: suspend context(ServerRuntime) (Event<*, T, ID>) -> Set<UID>,
     ) {
         eventListeners.register(
             type.name,
@@ -117,14 +117,14 @@ public class FrequencyCustomizableSubscriptions<USER : HasId<UID>, UID : Compara
 
     @Suppress("UNCHECKED_CAST")
     context(_: ServerRuntime) // making this runtime-only so that we're guaranteed to have registered subscribers already
-    public fun <T : HasId<ID>, ID : Comparable<ID>> getSubscribers(type: EventDefinition<T, ID>): Subscriptions<UID, T, ID> {
+    public fun <T : HasId<ID>, ID : Comparable<ID>> getSubscribers(type: EventDefinition<*, T, ID>): Subscriptions<UID, T, ID> {
         return eventListeners[type.name]?.let { it as Subscriptions<UID, T, ID> }
             ?: throw IllegalStateException("No subscribers registered for event type $type")
     }
 
     @Suppress("UNCHECKED_CAST")
     context(runtime: ServerRuntime)
-    override suspend fun <T : HasId<ID>, ID : Comparable<ID>> subscribed(event: Event<T, ID>): List<ScheduledSendMethods<UID>> =
+    override suspend fun <T : HasId<ID>, ID : Comparable<ID>> subscribed(event: Event<*, T, ID>): List<ScheduledSendMethods<UID>> =
         try {
             val subscriptions = getSubscribers(event.type)
 
@@ -143,16 +143,6 @@ public class FrequencyCustomizableSubscriptions<USER : HasId<UID>, UID : Compara
             emptyList()
         }
 
-    init {
-        buildCheck { definition ->
-            val registry = definition.events
-
-            require(eventListeners.keys.containsAll(registry.keys)) {
-                val missing = registry.keys - eventListeners.keys
-                "Subscriptions are missing for (${missing.size}) event definitions: $missing"
-            }
-        }
-    }
 
     /**
      * REST and WebSocket endpoints for managing delivery frequency preferences.
@@ -178,7 +168,7 @@ public class FrequencyCustomizableSubscriptions<USER : HasId<UID>, UID : Compara
             inputType = Unit.serializer(),
             outputType = returnTypeSerializer,
             implementation = { _: Unit ->
-                val def = serverRuntime.server.events[request.arg1] ?: throw NotFoundException()
+                val subscribers = eventListeners[request.arg1] ?: throw NotFoundException()
 
                 info.table(this)
                     .get(UserEventType(auth.id, request.arg1))
@@ -186,7 +176,7 @@ public class FrequencyCustomizableSubscriptions<USER : HasId<UID>, UID : Compara
                         return@explicitApiHttpHandler it.isDefault(false)
                     }
 
-                val default = getSubscribers(def).toSendMethods(auth.id)
+                val default = subscribers.toSendMethods(auth.id)
 
                 if (!info.permissions(this).read(default)) throw NotFoundException()
 
@@ -202,16 +192,14 @@ public class FrequencyCustomizableSubscriptions<USER : HasId<UID>, UID : Compara
             inputType = Query.serializer(info.serializer),
             outputType = ListSerializer(returnTypeSerializer),
             implementation = { query: Query<NotificationSendMethods<UID>> ->
-                val events = serverRuntime.server.events
-
                 val specified = info.table(this).query(query).map { it.isDefault(false) }.toList()
 
-                val missing = events.keys - specified.mapTo(HashSet()) { it.subscription._id.event }
+                val missing = eventListeners.keys - specified.mapTo(HashSet()) { it.subscription._id.event }
 
                 val defaults = if (missing.isNotEmpty()) {
                     val permissions = info.permissions(this)
                     missing.mapNotNull { name ->
-                        getSubscribers(events.getValue(name))
+                        eventListeners.getValue(name)
                             .toSendMethods(auth.id)
                             .takeIf { permissions.read(it) }
                             ?.let(permissions::mask)
@@ -263,13 +251,13 @@ public class FrequencyCustomizableSubscriptions<USER : HasId<UID>, UID : Compara
  * @param defaultInApp Default in-app notification delivery frequency
  * @param generator Function that returns the set of user IDs to notify
  */
-context(handler: NotificationEndpoints<USER, UID, *, *, FrequencyCustomizableSubscriptions<USER, UID>>)
-public fun <USER : HasId<UID>, UID : Comparable<UID>, T : HasId<ID>, ID : Comparable<ID>> EventDefinition<T, ID>.subscribed(
+context(handler: NotificationEndpoints<*, USER, UID, *, *, FrequencyCustomizableSubscriptions<USER, UID>>)
+public fun <USER : HasId<UID>, UID : Comparable<UID>, T : HasId<ID>, ID : Comparable<ID>> EventDefinition<*, T, ID>.subscribed(
     defaultEmail: Frequency? = handler.subscriptions.defaultEmail,
     defaultSms: Frequency? = handler.subscriptions.defaultSms,
     defaultPush: Frequency? = handler.subscriptions.defaultPush,
     defaultInApp: Frequency? = handler.subscriptions.defaultInApp,
-    generator: suspend context(ServerRuntime) (Event<T, ID>) -> Set<UID>,
+    generator: suspend context(ServerRuntime) (Event<*, T, ID>) -> Set<UID>,
 ) {
     handler.subscriptions.setSubscribers(this, defaultEmail, defaultSms, defaultPush, defaultInApp, generator)
 }
