@@ -9,22 +9,9 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 /**
- * Anything that can serve as the type of a notification event, such as an application enum.
+ * The standard notification event type: a unique name with optional tags for categorization.
  *
- * [EventType] is the standard implementation.  The name is called [eventName] so that enums,
- * which already have a `name: String`, can implement this.
- *
- * @property eventName The unique identifier for this event type; used in subscription keys and URLs
- * @property tags Optional set of tags for categorizing or filtering events
- */
-public interface EventTypeLike {
-    public val eventName: EventType.Name
-    public val tags: Set<String> get() = emptySet()
-}
-
-/**
- * The standard [EventTypeLike]: a unique name with optional tags for categorization.
- *
+ * Applications may use their own type instead, such as an enum; the system identifies an event type by its `toString()`.
  * Equality is based solely on the name - two EventTypes with the same name are considered equal
  * even if their tags differ.
  *
@@ -34,16 +21,15 @@ public interface EventTypeLike {
 @Queryable
 public data class EventType(
     val name: Name,
-    override val tags: Set<String> = emptySet(),
-) : EventTypeLike {
-    override val eventName: Name get() = name
-
+    val tags: Set<String> = emptySet(),
+) {
     @Queryable
     @JvmInline
     public value class Name(override val raw: String) : TypedId<String, Name> {
         override fun toString(): String = raw
     }
 
+    override fun toString(): String = name.raw
     override fun equals(other: Any?): Boolean = other is EventType && name == other.name
     override fun hashCode(): Int = name.hashCode() + 17
 }
@@ -52,15 +38,16 @@ public data class EventType(
  * Represents an untyped event occurrence in the system.
  *
  * This is the database-stored form of an event, where the subject ID is serialized to JSON.
- * Use [TypedEvent] in application code for type-safe event handling.
+ * Application code works with the server's typed `Event` instead.
  *
+ * @param E The event type: [EventType], or the application's own type such as an enum
  * @property _id Unique identifier for this event occurrence
  * @property timestamp When the event occurred
  * @property type The type of event that occurred
  * @property subject JSON-serialized ID of the subject entity this event relates to
  */
 @Queryable
-public data class EventData<E : EventTypeLike>(
+public data class EventData<E>(
     override val _id: Uuid,
     val timestamp: Instant,
     val type: E,

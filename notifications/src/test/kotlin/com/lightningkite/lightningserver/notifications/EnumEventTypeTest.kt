@@ -4,7 +4,6 @@ import com.lightningkite.lightningserver.auth.testAuth
 import com.lightningkite.lightningserver.definition.Runtime
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
 import com.lightningkite.lightningserver.notifications.events.EventType
-import com.lightningkite.lightningserver.notifications.events.EventTypeLike
 import com.lightningkite.lightningserver.notifications.events.UserEventType
 import com.lightningkite.lightningserver.notifications.events.event
 import com.lightningkite.lightningserver.notifications.subscriptions.*
@@ -29,13 +28,9 @@ import kotlinx.serialization.builtins.serializer
 import kotlin.test.*
 import kotlin.uuid.Uuid
 
-/** An application-defined event type: the notification system works with any [EventTypeLike]. */
+/** An application-defined event type: the notification system works with any type, such as an enum. */
 @Serializable
-enum class AppEvent : EventTypeLike {
-    ModelCreated;
-
-    override val eventName: EventType.Name get() = EventType.Name(name)
-}
+enum class AppEvent { ModelCreated }
 
 private abstract class EnumDispatcher(
     info: ModelInfo<*, Notification<AppEvent, Uuid, String>, Uuid>,
@@ -283,7 +278,7 @@ class EnumEventTypeTest {
                     FullNotifications.modelCreated(TestModel(name = "M", ownerId = user._id))
                 }
 
-                val key = UserEventType(user._id, AppEvent.ModelCreated.eventName)
+                val key = UserEventType(user._id, EventType.Name(AppEvent.ModelCreated.name))
                 assertNotNull(execute { FullNotifications.subs.info.table().get(key) })
 
                 val stored = execute { FullNotifications.Dispatcher.info.table().all().toList() }.single()

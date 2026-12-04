@@ -20,12 +20,13 @@ import kotlinx.serialization.builtins.ListSerializer
  * Creates a POST endpoint that accepts [Query] objects to filter and retrieve
  * event types based on permissions and query conditions.
  *
+ * @param E The event type; queries run against the registered event values
  * @param AUTH The authentication type
  * @property eventSerializer Serializer for the application's event type
  * @property auth Authentication requirement for the endpoint
  * @property permissions Function to determine read permissions for event types
  */
-public class EventEndpoints<E : EventTypeLike, AUTH : HasId<*>?>(
+public class EventEndpoints<E, AUTH : HasId<*>?>(
     public val eventSerializer: KSerializer<E>,
     public val auth: AuthRequirement<AUTH>,
     public val permissions: suspend context(ServerRuntime) AuthAccess<AUTH>.() -> ModelPermissions<E>,

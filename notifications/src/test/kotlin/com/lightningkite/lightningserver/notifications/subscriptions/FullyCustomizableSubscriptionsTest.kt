@@ -1,9 +1,11 @@
 // by Claude
 package com.lightningkite.lightningserver.notifications.subscriptions
 
+import kotlinx.serialization.builtins.serializer
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
 import com.lightningkite.lightningserver.notifications.*
 import com.lightningkite.lightningserver.notifications.events.*
+import com.lightningkite.lightningserver.notifications.events.event
 import com.lightningkite.lightningserver.runtime.test.execute
 import com.lightningkite.lightningserver.runtime.test.test
 import com.lightningkite.lightningserver.settings.setStatic
@@ -54,14 +56,15 @@ class FullyCustomizableSubscriptionsTest {
             suppressRejectedAuthenticationWarnings = true
         )
 
-        val handler = path include NotificationEndpoints.WithStandardEventTypes(
+        val handler = path include NotificationEndpoints(
+            String.serializer(),
             Server.userInfo,
             Dispatcher,
             subs,
         )
 
         // Event with Condition.Always filter and UpdateReadPermissions behavior
-        val modelCreated = handler.event("Model Created", Server.modelInfo) { notif ->
+        val modelCreated = handler.event("Model Created", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.defaultSubscription(
                 behavior = DefaultSubscriptionUpdateBehavior.UpdateReadPermissions
             ) { user ->
@@ -79,7 +82,7 @@ class FullyCustomizableSubscriptionsTest {
         }
 
         // Event with ReplaceExistingWithDefault behavior
-        val modelDeleted = handler.event("Model Deleted", Server.modelInfo) { notif ->
+        val modelDeleted = handler.event("Model Deleted", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.defaultSubscription(
                 behavior = DefaultSubscriptionUpdateBehavior.ReplaceExistingWithDefault
             ) { user ->
@@ -96,7 +99,7 @@ class FullyCustomizableSubscriptionsTest {
             }
         }
 
-        val modelArchived = handler.event("Model Archived", Server.modelInfo) { notif ->
+        val modelArchived = handler.event("Model Archived", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.defaultSubscription(
                 behavior = DefaultSubscriptionUpdateBehavior.UpdateRetainingUserChanges
             ) { user ->
@@ -153,8 +156,8 @@ class FullyCustomizableSubscriptionsTest {
                 val user = TestUser(name = "NewUser")
                 execute { Server.userInfo.table().insertOne(user) }
 
-                val eventType = Notifications.modelCreated.event.type
-                val subscriptionId = UserEventType(user._id, eventType.name)
+                val eventName = Notifications.modelCreated.event.name
+                val subscriptionId = UserEventType(user._id, eventName)
                 val subscription = execute { Notifications.subs.info.table().get(subscriptionId) }
 
                 assertNotNull(subscription)
@@ -174,8 +177,8 @@ class FullyCustomizableSubscriptionsTest {
                 val user = TestUser(name = "ToBeDeleted")
                 execute { Server.userInfo.table().insertOne(user) }
 
-                val eventType = Notifications.modelCreated.event.type
-                val subscriptionId = UserEventType(user._id, eventType.name)
+                val eventName = Notifications.modelCreated.event.name
+                val subscriptionId = UserEventType(user._id, eventName)
                 assertNotNull(execute { Notifications.subs.info.table().get(subscriptionId) })
 
                 execute { Server.userInfo.table().deleteOneById(user._id) }
@@ -316,15 +319,15 @@ class FullyCustomizableSubscriptionsTest {
                     Server.userInfo.table().insertOne(user2)
                 }
 
-                val eventType = Notifications.modelCreated.event.type
+                val eventName = Notifications.modelCreated.event.name
 
                 val sub1 = execute {
                     Notifications.subs.info.table()
-                        .get(UserEventType(user1._id, eventType.name))
+                        .get(UserEventType(user1._id, eventName))
                 }
                 val sub2 = execute {
                     Notifications.subs.info.table()
-                        .get(UserEventType(user2._id, eventType.name))
+                        .get(UserEventType(user2._id, eventName))
                 }
 
                 assertNotNull(sub1)
@@ -349,20 +352,20 @@ class FullyCustomizableSubscriptionsTest {
                     Server.userInfo.table().insertOne(user2)
                 }
 
-                val eventType = Notifications.modelCreated.event.type
+                val eventName = Notifications.modelCreated.event.name
 
                 execute { Server.userInfo.table().deleteOneById(user1._id) }
 
                 assertNull(
                     execute {
                         Notifications.subs.info.table()
-                            .get(UserEventType(user1._id, eventType.name))
+                            .get(UserEventType(user1._id, eventName))
                     }
                 )
                 assertNotNull(
                     execute {
                         Notifications.subs.info.table()
-                            .get(UserEventType(user2._id, eventType.name))
+                            .get(UserEventType(user2._id, eventName))
                     }
                 )
             }
@@ -382,7 +385,7 @@ class FullyCustomizableSubscriptionsTest {
                 execute { Server.userInfo.table().insertOne(user) }
 
                 val eventDef = Notifications.modelCreated.event
-                val subscriptionId = UserEventType(user._id, eventDef.type.name)
+                val subscriptionId = UserEventType(user._id, eventDef.name)
 
                 val existing = execute { Notifications.subs.info.table().get(subscriptionId) }
                 assertNotNull(existing)

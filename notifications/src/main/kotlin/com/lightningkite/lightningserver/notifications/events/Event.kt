@@ -21,15 +21,15 @@ import kotlin.uuid.Uuid
  * @param ID The ID type of the subject entity
  * @param E The event type; [EventType] unless the application supplies its own, such as an enum
  * @property type The event type value
+ * @property name The unique name of [type], taken from its `toString()`; used in registries, subscription keys, and URLs
  * @property info Model information for the subject entity
  * @property conditionSerializer Serializer for type-safe conditions on the subject entity
  */
-public data class EventDefinition<E : EventTypeLike, T : HasId<ID>, ID : Comparable<ID>>(
+public data class EventDefinition<E, T : HasId<ID>, ID : Comparable<ID>>(
     public val type: E,
     public val info: ModelInfo<*, T, ID>,
 ) {
-    public val name: EventType.Name get() = type.eventName
-    public val tags: Set<String> get() = type.tags
+    public val name: EventType.Name get() = EventType.Name(type.toString())
 
     override fun toString(): String = name.raw
 
@@ -57,7 +57,7 @@ public fun <T : HasId<ID>, ID : Comparable<ID>> EventDefinition(
  * @property type The event type definition
  * @property subject The actual subject entity (not just its ID)
  */
-public data class Event<E : EventTypeLike, T : HasId<ID>, ID : Comparable<ID>>(
+public data class Event<E, T : HasId<ID>, ID : Comparable<ID>>(
     override val _id: Uuid,
     val time: Instant,
     val type: EventDefinition<E, T, ID>,
@@ -91,7 +91,7 @@ public data class Event<E : EventTypeLike, T : HasId<ID>, ID : Comparable<ID>>(
  * @param subject The subject entity that this event relates to
  */
 context(server: ServerRuntime)
-public fun <E : EventTypeLike, T : HasId<ID>, ID : Comparable<ID>> Event(
+public fun <E, T : HasId<ID>, ID : Comparable<ID>> Event(
     type: EventDefinition<E, T, ID>,
     subject: T,
 ): Event<E, T, ID> = Event(Uuid.random(), now(), type, subject)

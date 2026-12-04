@@ -32,6 +32,7 @@ import com.lightningkite.lightningserver.NotFoundException
 import com.lightningkite.lightningserver.auth.*
 import com.lightningkite.lightningserver.definition.builder.*
 import com.lightningkite.lightningserver.notifications.*
+import com.lightningkite.lightningserver.notifications.events.EventType
 import com.lightningkite.lightningserver.notifications.events.event
 import com.lightningkite.lightningserver.notifications.subscriptions.*
 import com.lightningkite.lightningserver.runtime.ServerRuntime
@@ -120,7 +121,7 @@ object ShopServer : ServerBuilder() {
         signals = { table -> table.postCreate { ShopNotifications.shipped(it) } },
     )
 
-    val notificationInfo = database.modelInfo<Customer, Notification<Uuid, Alert>, Uuid>(
+    val notificationInfo = database.modelInfo<Customer, Notification<EventType, Uuid, Alert>, Uuid>(
         auth = CustomerAuth.require(),
         tableName = "Notification",
         permissions = { ModelPermissions(read = Condition { it.user eq auth.id }) },
@@ -134,11 +135,12 @@ The dispatcher says how to reach a user and how to format what they're sent:
 
 <!-- sample: com/lightningkite/lightningserver/guide/samples/notifications/NotificationsSamples.kt#notify-dispatcher -->
 ```kotlin
-object ShopDispatcher : NotificationBulkDispatcher<Customer, Uuid, Alert>(
+object ShopDispatcher : NotificationBulkDispatcher<EventType, Customer, Uuid, Alert>(
     info = ShopServer.notificationInfo,
     cache = ShopServer.cache,
     database = ShopServer.database,
     users = ShopServer.customers,
+    eventSerializer = EventType.serializer(),
     contentSerializer = Alert.serializer(),
     email = ShopServer.email,
     sms = ShopServer.sms,
@@ -159,7 +161,7 @@ object ShopDispatcher : NotificationBulkDispatcher<Customer, Uuid, Alert>(
     }
 
     context(runtime: ServerRuntime)
-    override suspend fun makeEmailNotifications(user: Customer, notifications: List<Notification<Uuid, Alert>>): List<Email> =
+    override suspend fun makeEmailNotifications(user: Customer, notifications: List<Notification<EventType, Uuid, Alert>>): List<Email> =
         listOf(
             Email(
                 subject = notifications.singleOrNull()?.content?.title ?: "${notifications.size} updates",
@@ -169,11 +171,11 @@ object ShopDispatcher : NotificationBulkDispatcher<Customer, Uuid, Alert>(
         )
 
     context(runtime: ServerRuntime)
-    override suspend fun makeSmsNotifications(user: Customer, notifications: List<Notification<Uuid, Alert>>): List<String> =
+    override suspend fun makeSmsNotifications(user: Customer, notifications: List<Notification<EventType, Uuid, Alert>>): List<String> =
         notifications.map { it.content.body }
 
     context(runtime: ServerRuntime)
-    override suspend fun makePushNotifications(user: Customer, notifications: List<Notification<Uuid, Alert>>): List<NotificationData> =
+    override suspend fun makePushNotifications(user: Customer, notifications: List<Notification<EventType, Uuid, Alert>>): List<NotificationData> =
         notifications.map { NotificationData(notification = PushNotification(title = it.content.title, body = it.content.body)) }
 }
 ```
@@ -190,6 +192,7 @@ Events, with who hears about them and what they say:
 ```kotlin
 object ShopNotifications : ServerBuilder() {
     val handler = path include NotificationEndpoints(
+        eventSerializer = EventType.serializer(),
         users = ShopServer.customers,
         dispatcher = ShopDispatcher,
         subscriptions = NonCustomizableSubscriptions(),
@@ -210,6 +213,37 @@ object ShopNotifications : ServerBuilder() {
 
 `content` is two steps: the outer function runs once per event, so load anything shared there; the function it
 returns runs once per notified user.
+
+## Your own event type
+
+Events above are `EventType`s, a name plus optional tags.  Any serializable type can take its place, such as an enum,
+so code can refer to events by value.  Use it as the first type argument everywhere `EventType` appears, pass its
+serializer, and define events with a value instead of a name:
+
+```kotlin
+@Serializable
+enum class ShopEvent { ShipmentSent, ShipmentDelivered }
+
+val notificationInfo = database.modelInfo<Customer, Notification<ShopEvent, Uuid, Alert>, Uuid>(...)
+
+object ShopDispatcher : NotificationBulkDispatcher<ShopEvent, Customer, Uuid, Alert>(
+    eventSerializer = ShopEvent.serializer(),
+    ...
+)
+
+val handler = path include NotificationEndpoints(
+    eventSerializer = ShopEvent.serializer(),
+    users = ShopServer.customers,
+    dispatcher = ShopDispatcher,
+    subscriptions = NonCustomizableSubscriptions(),
+)
+
+val shipped = handler.event(ShopEvent.ShipmentSent, ShopServer.shipments) { event -> ... }
+```
+
+An event is identified by its value's `toString()`, which for an enum is the constant's name.  That string is what
+subscription keys, task paths, and the [Gotchas](#gotchas) below call the event's name, so don't override `toString()`
+on an event type for display.
 
 ## Testing
 
@@ -373,7 +407,7 @@ Under the path the `NotificationEndpoints` is mounted at:
 |---|---|
 | `rest/` | REST API and updates WebSocket for the stored notifications (the in-app feed), under `notificationInfo`'s permissions. |
 | `subscriptions/` | The customizable providers' endpoints, above. |
-| `events` | `POST` a `Query<EventType>` to list registered events; needs an `events` scope. |
+| `events` | `POST` a `Query` of your event type (`Query<EventType>` by default) to list registered events; needs an `events` scope. |
 
 The generated SDK names the dispatcher's module `NotificationsApi` and the subscriptions module `SubscriptionsApi`.
 
@@ -409,8 +443,8 @@ Generate new private key); keep it out of the repository.
 
 ## Gotchas
 
-- **Event names are unique per server** and become task paths; renaming an event orphans stored subscriptions and
-  queued tasks under the old name.
+- **Event names are unique per server** and become task paths; renaming an event (or an enum constant used as one)
+  orphans stored subscriptions and queued tasks under the old name.
 - **Errors while handling an event are logged, not thrown**, so a failing subscription or content function produces
   no notifications and only a log line.
 - **A failed send is not retried.**  The refresh task looks only at notifications that came due since its last run.

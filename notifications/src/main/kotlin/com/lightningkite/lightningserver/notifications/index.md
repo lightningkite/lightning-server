@@ -61,8 +61,9 @@ Format & send (email, SMS, push, in-app)
 
 ## Key Concepts
 
-- **Events are type-safe**: An `EventDefinition<E, T, ID>` names an event (of event type `E`, `EventType` by default, or your own enum implementing `EventTypeLike`) about subjects of type `T`, and an `Event<E, T, ID>`
-  carries the subject itself
+- **Events are type-safe**: An `EventDefinition<E, T, ID>` names an event about subjects of type `T`, and an
+  `Event<E, T, ID>` carries the subject itself. `E` is the event type: `EventType`, or your own type such as an enum,
+  identified by its `toString()`. `NotificationEndpoints`, its dispatcher, and the stored `Notification` share it
 - **Subscriptions determine audience**: Three providers offer different customization levels
 - **Content is user-specific**: Generate per-user content with access to the subject entity
 - **Bulking is transparent**: Multiple notifications scheduled at same time are grouped

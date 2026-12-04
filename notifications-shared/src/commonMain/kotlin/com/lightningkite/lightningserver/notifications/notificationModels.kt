@@ -1,7 +1,6 @@
 package com.lightningkite.lightningserver.notifications
 
 import com.lightningkite.lightningserver.notifications.events.EventData
-import com.lightningkite.lightningserver.notifications.events.EventTypeLike
 import com.lightningkite.services.data.*
 import com.lightningkite.services.database.HasId
 import kotlinx.datetime.*
@@ -180,7 +179,7 @@ public data class SendInfo(
  * @property inApp In-app notification delivery info, or null if in-app is disabled
  */
 @Queryable
-public data class Notification<E : EventTypeLike, UID, CONTENT>(
+public data class Notification<E, UID, CONTENT>(
     override val _id: Uuid = Uuid.random(),
     val event: EventData<E>,
     @Index val user: UID,

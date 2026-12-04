@@ -1,8 +1,9 @@
 // by Claude
 package com.lightningkite.lightningserver.notifications
 
-import com.lightningkite.lightningserver.notifications.events.EventType
+import kotlinx.serialization.builtins.serializer
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
+import com.lightningkite.lightningserver.notifications.events.EventDefinition
 import com.lightningkite.lightningserver.notifications.events.UserEventType
 import com.lightningkite.lightningserver.notifications.events.event
 import com.lightningkite.lightningserver.notifications.subscriptions.*
@@ -53,13 +54,17 @@ class NotificationFlowTest {
             sms = NonCustomServer.sms
         )
 
-        val handler = path include NotificationEndpoints.WithStandardEventTypes(
+        val handler = path include NotificationEndpoints(
+            String.serializer(),
             NonCustomServer.userInfo,
             Dispatcher,
             NonCustomizableSubscriptions()
         )
 
-        val modelCreated = handler.event("Model Created", NonCustomServer.modelInfo) { notif ->
+        val modelCreated = handler.event(
+            "Model Created",
+            NonCustomServer.modelInfo
+        ) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
                 email = Frequency.immediately(),
                 sms = Frequency.immediately(),
@@ -141,13 +146,17 @@ class NotificationFlowTest {
             info = FreqCustomServer.database.testModelInfo()
         )
 
-        val handler = path include NotificationEndpoints.WithStandardEventTypes(
+        val handler = path include NotificationEndpoints(
+            String.serializer(),
             FreqCustomServer.userInfo,
             Dispatcher,
             subs
         )
 
-        val modelCreated = handler.event("Model Created", FreqCustomServer.modelInfo) { notif ->
+        val modelCreated = handler.event(
+            "Model Created",
+            FreqCustomServer.modelInfo
+        ) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
                 defaultEmail = Frequency.immediately(),
                 defaultSms = Frequency.immediately(),
@@ -263,13 +272,17 @@ class NotificationFlowTest {
             suppressRejectedAuthenticationWarnings = true
         )
 
-        val handler = path include NotificationEndpoints.WithStandardEventTypes(
+        val handler = path include NotificationEndpoints(
+            String.serializer(),
             FullCustomServer.userInfo,
             Dispatcher,
             subs,
         )
 
-        val modelCreated = handler.event("Model Created", FullCustomServer.modelInfo) { notif ->
+        val modelCreated = handler.event(
+            "Model Created",
+            FullCustomServer.modelInfo
+        ) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.defaultSubscription(
                 behavior = DefaultSubscriptionUpdateBehavior.UpdateReadPermissions
             ) { user ->
@@ -392,14 +405,18 @@ class NotificationFlowTest {
             sms = TimeTravelServer.sms
         )
 
-        val handler = path include NotificationEndpoints.WithStandardEventTypes(
+        val handler = path include NotificationEndpoints(
+            String.serializer(),
             TimeTravelServer.userInfo,
             Dispatcher,
             NonCustomizableSubscriptions()
         )
 
         // email=immediate, sms=delayed
-        val mixedChannels = handler.event("Mixed Channels", TimeTravelServer.modelInfo) { notif ->
+        val mixedChannels = handler.event(
+            "Mixed Channels",
+            TimeTravelServer.modelInfo
+        ) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
                 email = Frequency.immediately(),
                 sms = Frequency.delayed(1.hours),

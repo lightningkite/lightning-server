@@ -1,11 +1,11 @@
 package com.lightningkite.lightningserver.notifications
 
-import com.lightningkite.lightningserver.notifications.events.EventType
 import com.lightningkite.lightningserver.auth.PrincipalType
 import com.lightningkite.lightningserver.auth.require
 import com.lightningkite.lightningserver.definition.Runtime
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
 import com.lightningkite.lightningserver.notifications.SyntaxTest.User.Companion.testModelInfo
+import com.lightningkite.lightningserver.notifications.events.EventDefinition
 import com.lightningkite.lightningserver.notifications.events.event
 import com.lightningkite.lightningserver.notifications.subscriptions.FrequencyCustomizableSubscriptions
 import com.lightningkite.lightningserver.notifications.subscriptions.subscribed
@@ -72,14 +72,14 @@ class SyntaxTest {
     }
 
     private object Notifications : ServerBuilder() {
-        object Dispatcher : NotificationBulkDispatcher<EventType, User, Uuid, String>(
+        object Dispatcher : NotificationBulkDispatcher<String, User, Uuid, String>(
             info = Server.database.testModelInfo(),
             cache = Server.cache,
             database = Server.database,
             users = Server.userInfo,
             sms = Server.sms,
             email = Server.email,
-            eventSerializer = EventType.serializer(),
+            eventSerializer = String.serializer(),
             contentSerializer = String.serializer(),
         ) {
             context(server: ServerRuntime)
@@ -95,7 +95,7 @@ class SyntaxTest {
             context(runtime: ServerRuntime)
             override suspend fun makeEmailNotifications(
                 user: User,
-                notifications: List<Notification<EventType, Uuid, String>>,
+                notifications: List<Notification<String, Uuid, String>>,
             ): List<Email> = notifications.map {
                 Email(
                     subject = it.content,
@@ -107,17 +107,18 @@ class SyntaxTest {
             context(runtime: ServerRuntime)
             override suspend fun makeSmsNotifications(
                 user: User,
-                notifications: List<Notification<EventType, Uuid, String>>,
+                notifications: List<Notification<String, Uuid, String>>,
             ): List<String> = notifications.map { it.content }
 
             context(runtime: ServerRuntime)
             override suspend fun makePushNotifications(
                 user: User,
-                notifications: List<Notification<EventType, Uuid, String>>,
+                notifications: List<Notification<String, Uuid, String>>,
             ): List<NotificationData> = emptyList()
         }
 
-        val handler = path include NotificationEndpoints.WithStandardEventTypes(
+        val handler = path include NotificationEndpoints(
+            String.serializer(),
             Server.userInfo,
             Dispatcher,
             FrequencyCustomizableSubscriptions(
@@ -145,7 +146,7 @@ class SyntaxTest {
             }
         )
 
-        val somethingCreated = Notifications.handler.event("Model Created", info) { notif ->
+        val somethingCreated = Notifications.handler.event("Model Created", info) { notif: EventDefinition<String, Model, Uuid> ->
             notif.subscribed {
                 users.table().all().map { it._id }.toSet()
             }
@@ -156,7 +157,7 @@ class SyntaxTest {
             }
         }
 
-        val somethingDeleted = Notifications.handler.event("Model Deleted", info) { notif ->
+        val somethingDeleted = Notifications.handler.event("Model Deleted", info) { notif: EventDefinition<String, Model, Uuid> ->
             notif.subscribed {
                 users.table().all().map { it._id }.toSet()
             }

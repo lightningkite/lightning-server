@@ -1,7 +1,8 @@
 package com.lightningkite.lightningserver.notifications
 
-import com.lightningkite.lightningserver.notifications.events.EventType
+import kotlinx.serialization.builtins.serializer
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
+import com.lightningkite.lightningserver.notifications.events.EventDefinition
 import com.lightningkite.lightningserver.notifications.events.event
 import com.lightningkite.lightningserver.notifications.subscriptions.NonCustomizableSubscriptions
 import com.lightningkite.lightningserver.notifications.subscriptions.subscribed
@@ -22,7 +23,8 @@ class RegistrationCheckTest {
         val userInfo = database.testModelInfo<TestUser, Uuid>()
         val modelInfo = database.testModelInfo<TestModel, Uuid>()
 
-        val handler = path.path("notifications") include NotificationEndpoints.WithStandardEventTypes(
+        val handler = path.path("notifications") include NotificationEndpoints(
+            String.serializer(),
             userInfo,
             object : TestDispatcherBase(
                 info = database.testModelInfo(),
@@ -36,7 +38,10 @@ class RegistrationCheckTest {
         )
 
         val models = path.path("models") include object : ServerBuilder() {
-            val created = this@TestServer.handler.event("Model Created", this@TestServer.modelInfo) { notif ->
+            val created = this@TestServer.handler.event(
+                "Model Created",
+                this@TestServer.modelInfo
+            ) { notif: EventDefinition<String, TestModel, Uuid> ->
                 if (subscribers) notif.subscribed(Frequency.immediately(), null, null, null) { setOf(it.subject.ownerId) }
                 if (content) notif.content { event -> { "Created: ${event.subject.name}" } }
             }

@@ -2,7 +2,6 @@ package com.lightningkite.lightningserver.notifications
 
 import com.lightningkite.services.database.optics.*
 import com.lightningkite.lightningserver.NotFoundException
-import com.lightningkite.lightningserver.notifications.events.EventTypeLike
 import com.lightningkite.lightningserver.auth.noAuth
 import com.lightningkite.lightningserver.data.Schedule
 import com.lightningkite.lightningserver.definition.*
@@ -54,8 +53,11 @@ import kotlin.uuid.Uuid
  * - Provide your `USER` contact information by implementing the various abstract methods.
  * - To control bulking and formatting of notifications, override the appropriate `make{method}Notifications` function. These take in a user and the list of
  *   scheduled notifications, and returns the formatted and bulked list of method-specific send formats.
+ *
+ * @param E The event type stored on each [Notification], matching the [NotificationEndpoints] that feeds this
+ * @property eventSerializer Serializer for [E]
  */
-public abstract class NotificationBulkDispatcher<E : EventTypeLike, USER : HasId<UID>, UID : Comparable<UID>, CONTENT>(
+public abstract class NotificationBulkDispatcher<E, USER : HasId<UID>, UID : Comparable<UID>, CONTENT>(
     public val info: ModelInfo<*, Notification<E, UID, CONTENT>, Uuid>,
     public val cache: Runtime<Cache>,
     database: Runtime<Database>,
@@ -277,7 +279,7 @@ public abstract class NotificationBulkDispatcher<E : EventTypeLike, USER : HasId
      * @property notifications The notifications to send
      */
     @Serializable
-    public data class NotificationPager<E : EventTypeLike, USER : HasId<UID>, UID : Comparable<UID>, CONTENT>(
+    public data class NotificationPager<E, USER : HasId<UID>, UID : Comparable<UID>, CONTENT>(
         val users: Map<UID, USER>,
         val notifications: List<Notification<E, UID, CONTENT>>,
     )

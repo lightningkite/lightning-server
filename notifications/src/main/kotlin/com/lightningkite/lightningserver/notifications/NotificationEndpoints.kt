@@ -53,7 +53,8 @@ import kotlinx.serialization.KSerializer
  *
  * ## Usage Example
  * ```kotlin
- * object Notifications : NotificationEndpoints<User, Uuid, MyContent, MyDispatcher, MySubscriptions>(
+ * object Notifications : NotificationEndpoints<EventType, User, Uuid, MyContent, MyDispatcher, MySubscriptions>(
+ *     eventSerializer = EventType.serializer(),
  *     users = Server.userInfo,
  *     dispatcher = MyDispatcher(...),
  *     subscriptions = MySubscriptions(...)
@@ -71,16 +72,18 @@ import kotlinx.serialization.KSerializer
  * - Event type query endpoints at `/events`
  * - Build checks that every event has content and subscriptions
  *
+ * @param E The event type: [EventType], or the application's own type such as an enum.
+ *   Each event is identified by its value's `toString()`.
  * @param USER The user type that can receive notifications
  * @param UID The user ID type
  * @param CONTENT The notification content type (application-specific, e.g., title/body pair)
  * @param DISPATCH The dispatcher implementation type
  * @param SUBS The subscriptions provider implementation type
  *
+ * @property eventSerializer Serializer for [E]; used for stored notifications and the `/events` endpoint
  * @property users Model information for fetching user data
  * @property dispatcher Handles actual delivery of notifications
  * @property subscriptions Determines who receives which notifications
- * @property registry Registry of all event types handled by this notification system
  *
  * @see NonCustomizableSubscriptions
  * @see FrequencyCustomizableSubscriptions
@@ -88,7 +91,7 @@ import kotlinx.serialization.KSerializer
  * @see NotificationBulkDispatcher
  */
 public open class NotificationEndpoints<
-        E : EventTypeLike,
+        E,
         USER : HasId<UID>, UID : Comparable<UID>,
         CONTENT,
         DISPATCH : NotificationEndpoints.Dispatcher<E, UID, CONTENT>,
@@ -99,20 +102,6 @@ public open class NotificationEndpoints<
     public val dispatcher: DISPATCH,
     public val subscriptions: SUBS,
 ) : EventHandler<E>, ServerBuilder() {
-    /** For apps that use the standard [EventType] as their event type. */
-    public open class WithStandardEventTypes<
-            USER : HasId<UID>, UID : Comparable<UID>,
-            CONTENT,
-            DISPATCH : Dispatcher<EventType, UID, CONTENT>,
-            SUBS : Subscriptions<USER, UID>,
-            >(
-        users: ModelInfo<*, USER, UID>,
-        dispatcher: DISPATCH,
-        subscriptions: SUBS,
-    ) : NotificationEndpoints<EventType, USER, UID, CONTENT, DISPATCH, SUBS>(
-        EventType.serializer(), users, dispatcher, subscriptions
-    )
-
     internal val logger: KLogger =
         KotlinLogging.logger("com.lightningkite.lightningserver.notifications.NotificationEndpoints")
 
@@ -237,7 +226,7 @@ public open class NotificationEndpoints<
      *
      * @see NotificationBulkDispatcher
      */
-    public interface Dispatcher<E : EventTypeLike, UID : Comparable<UID>, CONTENT> {
+    public interface Dispatcher<E, UID : Comparable<UID>, CONTENT> {
         /**
          * Dispatches a batch of notifications for delivery.
          *
@@ -258,7 +247,7 @@ public open class NotificationEndpoints<
      * @param UID The user ID type
      * @param CONTENT The notification content type (application-specific)
      */
-    public class ContentRegistry<E : EventTypeLike, USER : HasId<UID>, UID : Comparable<UID>, CONTENT> : ServerBuilder() {
+    public class ContentRegistry<E, USER : HasId<UID>, UID : Comparable<UID>, CONTENT> : ServerBuilder() {
         private val contentGenerators =
             MapRegistry<EventType.Name, suspend context(ServerRuntime) (Event<*, *, *>) -> (USER) -> CONTENT>()
 
@@ -330,7 +319,7 @@ public open class NotificationEndpoints<
  * @param generator Function that takes an event and returns a user-to-content function
  */
 context(handler: NotificationEndpoints<E, USER, UID, CONTENT, *, *>)
-public fun <E : EventTypeLike, USER : HasId<UID>, UID : Comparable<UID>, CONTENT, T : HasId<ID>, ID : Comparable<ID>> EventDefinition<E, T, ID>.content(
+public fun <E, USER : HasId<UID>, UID : Comparable<UID>, CONTENT, T : HasId<ID>, ID : Comparable<ID>> EventDefinition<E, T, ID>.content(
     generator: suspend context(ServerRuntime) (Event<E, T, ID>) -> (USER) -> CONTENT,
 ) {
     handler.content.setContent(this, generator)
@@ -338,7 +327,7 @@ public fun <E : EventTypeLike, USER : HasId<UID>, UID : Comparable<UID>, CONTENT
 
 context(_: ServerRuntime)
 public inline val <E, USER, UID, T, ID, CONTENT, H> EventLauncher<E, H, T, ID>.content: suspend context(ServerRuntime) (Event<E, T, ID>) -> (USER) -> CONTENT
-        where E : EventTypeLike, USER : HasId<UID>, UID : Comparable<UID>,
+        where USER : HasId<UID>, UID : Comparable<UID>,
               T : HasId<ID>, ID : Comparable<ID>,
               H : NotificationEndpoints<E, USER, UID, CONTENT, *, *>
     get() = handler.content.getContent(this.event)

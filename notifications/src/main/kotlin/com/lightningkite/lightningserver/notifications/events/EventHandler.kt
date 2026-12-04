@@ -17,8 +17,10 @@ import kotlin.time.Duration.Companion.minutes
  *
  * Implementations define how events are processed, typically by determining
  * which users should be notified and generating notification content.
+ *
+ * @param E The event type this handler accepts, such as [EventType] or an application enum
  */
-public interface EventHandler<E : EventTypeLike> {
+public interface EventHandler<E> {
     context(runtime: ServerRuntime)
     public suspend fun <T : HasId<ID>, ID : Comparable<ID>> handle(event: Event<E, T, ID>)
 }
@@ -32,7 +34,7 @@ public interface EventHandler<E : EventTypeLike> {
  * or asynchronously through the task system. Events can be triggered by calling the task
  * directly or using the invoke operator.
  *
- * **Important:** The [task] endpoint is automatically mounted at `/events/{eventName}`.
+ * **Important:** The [task] endpoint is automatically mounted at `/events/{event-name}`, the kebab-cased event name.
  *
  * ## Usage
  *
@@ -58,6 +60,7 @@ public interface EventHandler<E : EventTypeLike> {
  * }
  * ```
  *
+ * @param E The event type
  * @param T The subject entity type
  * @param ID The ID type of the subject entity
  * @property event The event type definition
@@ -65,7 +68,7 @@ public interface EventHandler<E : EventTypeLike> {
  * @property name Convenience accessor for the event type name
  * @property task The task endpoint for asynchronous event processing
  */
-public class EventLauncher<E : EventTypeLike, H : EventHandler<E>, T : HasId<ID>, ID : Comparable<ID>> internal constructor(
+public class EventLauncher<E, H : EventHandler<E>, T : HasId<ID>, ID : Comparable<ID>> internal constructor(
     public val event: EventDefinition<E, T, ID>,
     public val handler: H,
     timeout: Duration = 5.minutes,
@@ -91,62 +94,17 @@ public class EventLauncher<E : EventTypeLike, H : EventHandler<E>, T : HasId<ID>
 }
 
 /**
- * DSL function to define and register an event type with its handler.
+ * Defines an event whose type is an application-defined value such as an enum constant, registers it, and returns
+ * its [EventLauncher].
  *
- * This function creates a [EventDefinition], registers it with the handler's registry,
- * and creates an [EventLauncher] with a task endpoint at `/events/{name.kabobCase()}`.
+ * Otherwise the same as the overload taking a name, which uses [EventType].
  *
- * ## Usage
- *
- * You use an [EventLauncher] by simply invoking it to notify an event has occurred. Ex.
- *
- * ```kotlin
- * object AppNotifications : NotificationEndpoints(...) {   // Notification Event Handler
- *    ...
- * }
- *
- * object ModelEndpoints : ServerBuilder() {
- *    val info = Server.database.modelInfo(
- *        ...,
- *        signals = { table ->
- *           table.postCreate { notifyCreated(it) } // invoke the launcher to launch the event
- *        }
- *    )
- *
- *    // Define an event (returns an `EventLauncher`)
- *    val notifyCreated = AppNotifications.event("Model Created", info) {
- *        ... // setup
- *    }
- * }
- * ```
- *
- * @param name The unique name for this event type
- * @param info Model information for the subject entity type
- * @param tags Optional tags for categorizing this event type
- * @param timeout Maximum execution time for event processing (default: 5 minutes)
- * @param additionalSetup DSL lambda for event setup (e.g., setting content generators or subscribers)
- * @return The created event launcher
+ * @param type The event type value; its `toString()` is the event's name and must be unique on the server
  */
 @Suppress("DSL_MARKER_APPLIED_TO_WRONG_TARGET")
 @LightningServerDsl
 context(builder: ServerBuilder)
-public fun <HANDLER : EventHandler<EventType>, T : HasId<ID>, ID : Comparable<ID>> HANDLER.event(
-    name: String,
-    info: ModelInfo<*, T, ID>,
-    tags: Set<String> = emptySet(),
-    timeout: Duration = 5.minutes,
-    additionalSetup: HANDLER.(EventDefinition<EventType, T, ID>) -> Unit,
-): EventLauncher<EventType, HANDLER, T, ID> = event(EventType(EventType.Name(name), tags), info, timeout, additionalSetup)
-
-/**
- * Same as the string overload, but with an application-defined event type such as an enum.
- *
- * @param type The event type value; its [EventTypeLike.eventName] must be unique
- */
-@Suppress("DSL_MARKER_APPLIED_TO_WRONG_TARGET")
-@LightningServerDsl
-context(builder: ServerBuilder)
-public fun <E : EventTypeLike, HANDLER : EventHandler<E>, T : HasId<ID>, ID : Comparable<ID>> HANDLER.event(
+public fun <E, HANDLER : EventHandler<E>, T : HasId<ID>, ID : Comparable<ID>> HANDLER.event(
     type: E,
     info: ModelInfo<*, T, ID>,
     timeout: Duration = 5.minutes,
