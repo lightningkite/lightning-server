@@ -29,9 +29,6 @@ public class EventRegistry<E> private constructor(
 
     /**
      * Identifies one [EventHandler]'s registry in server extensions.
-     *
-     * A builder's extensions hold a writable [EventRegistry]; a built server's hold a sealed [Map] of every event
-     * registered anywhere in it. Each handler needs its own instance, since keys are compared by identity.
      */
     public class Key<E> : MutableExtensions.WritableKey<EventRegistry<E>, Map<E, EventDefinition<E, *, *>>> {
         override fun default(): EventRegistry<E> = EventRegistry()

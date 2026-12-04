@@ -31,7 +31,7 @@ public data class EventDefinition<E, T : HasId<ID>, ID : Comparable<ID>>(
 ) {
     public val name: EventType.Name get() = EventType.Name(type.toString())
 
-    override fun toString(): String = name.raw
+    override fun toString(): String = type.toString()
 
     public val conditionSerializer: KSerializer<Condition<T>> = Condition.serializer(info.serializer)
 }

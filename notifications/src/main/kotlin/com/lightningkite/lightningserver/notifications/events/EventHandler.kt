@@ -20,7 +20,7 @@ import kotlin.time.Duration.Companion.minutes
  * @param E The event type this handler accepts, such as [EventType] or an application enum
  */
 public interface EventHandler<E> {
-    /** Finds this handler's [EventRegistry] in server extensions; [event] registers into it. */
+    /** Key to register and get registered events for this handler. Must reference a single instance, as keys are compared by identity. */
     public val eventsKey: EventRegistry.Key<E>
 
     context(runtime: ServerRuntime)
