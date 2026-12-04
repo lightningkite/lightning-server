@@ -66,6 +66,18 @@ public class AuthEventLog(
                 method = event.method.via,
                 methodProperty = event.method.property,
             )
+            is AuthEvent.FactorChanged -> recordOf(AuthEventRecord.Type.FactorChanged, event.principal).copy(
+                method = event.method.via,
+                methodProperty = event.method.property,
+                factorChange = event.change.name,
+            )
+            is AuthEvent.ConsentGranted -> recordOf(AuthEventRecord.Type.ConsentGranted, event.principal).copy(
+                oauthClient = event.clientId,
+                scopes = event.scopes,
+            )
+            is AuthEvent.ConsentWithdrawn -> recordOf(AuthEventRecord.Type.ConsentWithdrawn, event.principal).copy(
+                oauthClient = event.clientId,
+            )
         }
         origins.flush()
         table().insertOne(record)

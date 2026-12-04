@@ -1,6 +1,7 @@
 package com.lightningkite.lightningserver.data
 
 import com.lightningkite.lightningserver.definition.GeneralServerSettings
+import com.lightningkite.lightningserver.runtime.engine
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
 import com.lightningkite.lightningserver.definition.generalSettings
 import com.lightningkite.lightningserver.runtime.ServerRuntime
@@ -493,6 +494,20 @@ class SerializableCacheTest {
                 // Should be able to retrieve the value from deserialized cache
                 assertEquals("test value", cache2.get(key))
             }
+        }
+    }
+
+    @Test
+    fun equalCachesHaveEqualHashCodes() {
+        TestServer.test(
+            settings = { generalSettings set GeneralServerSettings() }
+        ) {
+            val key = SerializableCache.Key<Any?, _>("k", String.serializer())
+            val a = SerializableCache<Any?>().apply { set(key, "v") }
+            // Copied arrays, so only their contents match.
+            val b = SerializableCache<Any?>(a.bytes.mapValues { it.value.copyOf() })
+            assertEquals(a, b)
+            assertEquals(a.hashCode(), b.hashCode())
         }
     }
 

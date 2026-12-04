@@ -1,10 +1,14 @@
 package com.lightningkite.lightningserver.typed.jsonrpc
 
 import com.lightningkite.lightningserver.HttpStatusException
+import com.lightningkite.lightningserver.auth.Authentication
+import com.lightningkite.lightningserver.auth.authReaders
 import com.lightningkite.lightningserver.auth.noAuth
+import com.lightningkite.lightningserver.auth.register
 import com.lightningkite.lightningserver.auth.require
 import com.lightningkite.lightningserver.data.Request
 import com.lightningkite.lightningserver.definition.Runtime
+import com.lightningkite.lightningserver.http.HttpHeader
 import com.lightningkite.lightningserver.http.HttpHeaders
 import com.lightningkite.lightningserver.typed.sdk.User
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
@@ -13,6 +17,7 @@ import com.lightningkite.lightningserver.http.post
 import com.lightningkite.lightningserver.pathing.PathSpec0
 import com.lightningkite.lightningserver.runtime.ServerRuntime
 import com.lightningkite.lightningserver.runtime.test.test
+import com.lightningkite.lightningserver.runtime.test.TestRunner
 import com.lightningkite.lightningserver.serialization.registerBasicMediaTypeCoders
 import com.lightningkite.lightningserver.serialization.EncodingInterceptor
 import com.lightningkite.services.data.MaxLength
@@ -28,6 +33,7 @@ import kotlinx.serialization.json.*
 import org.junit.Test
 import java.util.Collections
 import kotlin.test.*
+import kotlin.uuid.Uuid
 
 class JsonRpcHandlerTest {
 
@@ -76,6 +82,11 @@ class JsonRpcHandlerTest {
 
         init {
             registerBasicMediaTypeCoders()
+            register(User)
+            authReaders.register(Authentication.Reader { request ->
+                if (request.headers["X-Test-User"] == null) null
+                else Authentication(User, Uuid.random(), sessionId = null)
+            })
             install(Outputs)
         }
 
@@ -161,6 +172,11 @@ class JsonRpcHandlerTest {
             )
         )
 
+        val signedInEndpoint = path.path("signed-in").post bind JsonRpcHandler(
+            methods = listOf(signedInMethod),
+            auth = User.require(),
+        )
+
         val checkedEndpoint = path.path("checked").post bind JsonRpcHandler(
             methods = listOf(addMethod),
             check = { request, rpc ->
@@ -212,12 +228,46 @@ class JsonRpcHandlerTest {
     @Test
     fun aFailedAuthenticationIsAnHttpError() = runBlocking {
         TestServer.test({}) {
-            val status = try {
-                TestServer.rpcEndpoint.test(body = call("signedIn")).status
+            val (status, challenge) = try {
+                TestServer.rpcEndpoint.test(body = call("signedIn")).let { it.status to it.headers[HttpHeader.WWWAuthenticate]?.root }
             } catch (e: HttpStatusException) {
-                e.status
+                e.status to e.headers[HttpHeader.WWWAuthenticate]?.root
             }
-            assertTrue(status == HttpStatus.Unauthorized || status == HttpStatus.Forbidden, "got $status")
+            assertEquals(HttpStatus.Unauthorized to "Bearer", status to challenge)
+        }
+    }
+
+    context(test: TestRunner<*>)
+    private suspend fun signedInEndpointChallenge(body: TypedData): Pair<HttpStatus, String?> = try {
+        TestServer.signedInEndpoint.test(body = body).let { it.status to it.headers[HttpHeader.WWWAuthenticate]?.root }
+    } catch (e: HttpStatusException) {
+        e.status to e.headers[HttpHeader.WWWAuthenticate]?.root
+    }
+
+    @Test
+    fun anUnauthenticatedCallToAnUnknownMethodFailsAuthentication() = runBlocking {
+        TestServer.test({}) {
+            assertEquals(HttpStatus.Unauthorized to "Bearer", signedInEndpointChallenge(call("nonexistent")))
+        }
+    }
+
+    @Test
+    fun anUnauthenticatedCallWithABadVersionFailsAuthentication() = runBlocking {
+        TestServer.test({}) {
+            assertEquals(HttpStatus.Unauthorized to "Bearer", signedInEndpointChallenge(TypedData.text("""{"jsonrpc": "1.0", "method": "signedIn", "id": 1}""", MediaType.Application.Json)))
+        }
+    }
+
+    @Test
+    fun anAuthenticatedCallToAnUnknownMethodIsMethodNotFound() = runBlocking {
+        TestServer.test({}) {
+            val signedIn = HttpHeaders("X-Test-User" to "yes")
+            val unknown = TestServer.signedInEndpoint.test(body = call("nonexistent"), headers = signedIn)
+            assertEquals(HttpStatus.OK, unknown.status)
+            assertEquals(JsonRpcErrorCode.MethodNotFound, Json.decodeFromString<JsonRpcErrorResponse>(unknown.body!!.text()).error.code)
+
+            val known = TestServer.signedInEndpoint.test(body = call("signedIn"), headers = signedIn)
+            assertEquals(JsonPrimitive("ok"), Json.decodeFromString<JsonRpcResponse>(known.body!!.text()).result)
         }
     }
 

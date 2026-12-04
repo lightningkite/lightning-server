@@ -273,6 +273,68 @@ class PasswordProofEndpointsTest {
     }
 
     @Test
+    fun `a successful login upgrades a hash made with fewer iterations`() = runBlocking {
+        TestUser.users.clear()
+        val userId = Uuid.random()
+        val user = TestUser(userId, "test@example.com")
+        TestUser.users[userId] = user
+
+        object : ServerBuilder() {
+            val database = setting("database", Database.Settings("ram"))
+            val cache = setting("cache", Cache.Settings("ram"))
+
+            init {
+                registerBasicMediaTypeCoders()
+                register(TestUser)
+            }
+
+            val passwordProof = path.path("auth").path("password") include PasswordProofEndpoints(
+                database = database,
+                cache = cache,
+                proofSigner = RuntimeDeferred.Cached { testBasis.signer("proof") },
+                proofExpiration = 1.hours
+            )
+        }.let { server ->
+            server.test({}) {
+                val password = "correctPassword"
+                // As stored before the iteration count was recorded: 100,000 iterations, prefix.salt.hash
+                val salt = kotlin.random.Random.nextBytes(16)
+                val spec = javax.crypto.spec.PBEKeySpec(password.toCharArray(), salt, 100_000, 512)
+                val key = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA512").generateSecret(spec).encoded
+                val base64 = kotlin.io.encoding.Base64
+                val oldHash = "PBKDF2WithHmacSHA512." + base64.encode(salt) + "." + base64.encode(key)
+
+                execute {
+                    server.passwordProof.establish(TestUser, userId, EstablishPassword(password))
+                    server.passwordProof.modelInfo.table().updateMany(
+                        Condition<PasswordSecret> { it.subjectId eq userId.toString() },
+                        Modification<PasswordSecret> { it.hash assign oldHash },
+                    )
+                }
+
+                val login = IdentificationAndPassword(
+                    type = "TestUser",
+                    property = "email",
+                    value = "test@example.com",
+                    password = password,
+                )
+                assertNotNull(server.passwordProof.prove.test(null, login))
+
+                val upgraded = execute {
+                    server.passwordProof.modelInfo.table()
+                        .find(Condition<PasswordSecret> { it.subjectId eq userId.toString() })
+                        .firstOrNull()!!.hash
+                }
+                assertNotEquals(oldHash, upgraded)
+                assertFalse(upgraded.isOutdatedSecureHash())
+                assertTrue(password.checkAgainstHash(upgraded))
+                // The upgraded hash still logs in.
+                assertNotNull(server.passwordProof.prove.test(null, login))
+            }
+        }
+    }
+
+    @Test
     fun `new password disables old password`() = runBlocking {
         TestUser.users.clear()
         val userId = Uuid.random()

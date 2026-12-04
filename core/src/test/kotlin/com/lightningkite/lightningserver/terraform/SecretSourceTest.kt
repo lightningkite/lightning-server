@@ -4,7 +4,14 @@ import com.lightningkite.services.terraform.TerraformNeed
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Test
+import kotlin.io.encoding.Base64
 import java.io.File
 import kotlin.test.*
 
@@ -342,6 +349,107 @@ class SecretSourceTest {
         try {
             val source = EncryptedFileSecretSource(tempFile, "custom-name", mockPasswordFetcher("test-password-123"))
             assertEquals("custom-name", source.name)
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    @Test
+    fun `EncryptedFileSecretSource writes authenticated encryption with the current iteration count`() {
+        val tempFile = File.createTempFile("test-secrets", ".json.enc")
+        tempFile.delete()
+
+        try {
+            EncryptedFileSecretSource(tempFile, "test-source", mockPasswordFetcher("test-password-123"))
+                .set(testNeed, "value")
+            val written = Json.parseToJsonElement(tempFile.readText()).jsonObject
+            assertEquals(3, written["version"]!!.jsonPrimitive.int)
+            assertEquals(600_000, written["iterations"]!!.jsonPrimitive.int)
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    @Test
+    fun `EncryptedFileSecretSource rejects a tampered file`() {
+        val tempFile = File.createTempFile("test-secrets", ".json.enc")
+        tempFile.delete()
+
+        try {
+            EncryptedFileSecretSource(tempFile, "test-source", mockPasswordFetcher("test-password-123"))
+                .set(testNeed, "value")
+
+            val written = Json.parseToJsonElement(tempFile.readText()).jsonObject
+            val encrypted = Base64.decode(written["encryptedData"]!!.jsonPrimitive.content)
+            // Flip one ciphertext bit, past the 12-byte nonce.
+            encrypted[20] = (encrypted[20].toInt() xor 1).toByte()
+            tempFile.writeText(JsonObject(written + ("encryptedData" to JsonPrimitive(Base64.encode(encrypted)))).toString())
+
+            assertFails {
+                EncryptedFileSecretSource(tempFile, "test-source", mockPasswordFetcher("test-password-123"))
+                    .getOrNull(testNeed)
+            }
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    @Test
+    fun `EncryptedFileSecretSource rejects the wrong password`() {
+        val tempFile = File.createTempFile("test-secrets", ".json.enc")
+        tempFile.delete()
+
+        try {
+            EncryptedFileSecretSource(tempFile, "test-source", mockPasswordFetcher("test-password-123"))
+                .set(testNeed, "value")
+            assertFails {
+                EncryptedFileSecretSource(tempFile, "test-source", mockPasswordFetcher("wrong-password"))
+                    .getOrNull(testNeed)
+            }
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    @Test
+    fun `EncryptedFileSecretSource reads a version 2 file and rewrites it in the current format`() {
+        val tempFile = File.createTempFile("test-secrets", ".json.enc")
+        val password = "test-password-123"
+
+        try {
+            // Version 2 as it was written: AES-256-CBC (IV first), PBKDF2-HMAC-SHA256 at 100,000 iterations,
+            // and neither "version" nor "iterations" in the file.
+            val salt = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+            val keyBytes = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                .generateSecret(javax.crypto.spec.PBEKeySpec(password.toCharArray(), salt, 100_000, 256)).encoded
+            val iv = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+            val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+            cipher.init(
+                javax.crypto.Cipher.ENCRYPT_MODE,
+                javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
+                javax.crypto.spec.IvParameterSpec(iv),
+            )
+            val plaintext = """{"TEST_SECRET":"\"old-value\""}"""
+            val encrypted = iv + cipher.doFinal(plaintext.toByteArray())
+            tempFile.writeText(
+                JsonObject(
+                    mapOf(
+                        "salt" to JsonPrimitive(Base64.encode(salt)),
+                        "encryptedData" to JsonPrimitive(Base64.encode(encrypted)),
+                    )
+                ).toString()
+            )
+
+            val source = EncryptedFileSecretSource(tempFile, "test-source", mockPasswordFetcher(password))
+            assertEquals("old-value", source.getOrNull(testNeed))
+
+            val rewritten = Json.parseToJsonElement(tempFile.readText()).jsonObject
+            assertEquals(3, rewritten["version"]!!.jsonPrimitive.int)
+            assertEquals(600_000, rewritten["iterations"]!!.jsonPrimitive.int)
+            assertEquals(
+                "old-value",
+                EncryptedFileSecretSource(tempFile, "test-source", mockPasswordFetcher(password)).getOrNull(testNeed),
+            )
         } finally {
             tempFile.delete()
         }

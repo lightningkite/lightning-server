@@ -48,7 +48,7 @@ import kotlin.time.Duration
 @Serializable(SerializableCache.Serializer::class)
 public class SerializableCache<out SCOPE> private constructor(
     private val serialized: ConcurrentHashMap<String, ByteArray>,
-    private val cache: ConcurrentHashMap<String, KeyAndResult<*>> = ConcurrentHashMap()
+    private val cache: ConcurrentHashMap<String, KeyAndResult<*>> = ConcurrentHashMap(),
 ) {
     internal constructor(serialized: Map<String, ByteArray>) : this(ConcurrentHashMap(serialized))
 
@@ -143,7 +143,7 @@ public class SerializableCache<out SCOPE> private constructor(
         }
 
         val bytes = serialized[key.id] ?: return null
-        val decoded = server.internalSerialization.kotlinBytesFormat.decodeFromByteArray(
+        val decoded = server.internalSerialization.kotlinWireFormat.decodeFromByteArray(
             Expiring.serializer(key.serializer),
             bytes
         )
@@ -167,7 +167,7 @@ public class SerializableCache<out SCOPE> private constructor(
     context(server: Engine)
     private fun <T> cache(key: Key<*, T>, value: T) {
         val expiring = Expiring(value, expireAfter = key.expireAfter)
-        val bytes = if (key.localOnly) null else server.internalSerialization.kotlinBytesFormat
+        val bytes = if (key.localOnly) null else server.internalSerialization.kotlinWireFormat
             .encodeToByteArray(Expiring.serializer(key.serializer), expiring)
         // The entry and its bytes are written together under the key's lock in `cache`, so concurrent
         // writers cannot leave them disagreeing.
@@ -250,17 +250,12 @@ public class SerializableCache<out SCOPE> private constructor(
 
     internal val bytes: Map<String, ByteArray> get() = serialized.toMap()
 
-    override fun equals(other: Any?): Boolean = other is SerializableCache<*> && run {
-        val a = this.bytes
-        val b = other.bytes
-        if (a.size != b.size) return false
-        for ((key, value) in a) {
-            if (b[key]?.let { it contentEquals value } != true) return false
-        }
-        return true
-    }
+    override fun equals(other: Any?): Boolean = other is SerializableCache<*> &&
+            serialized.size == other.serialized.size &&
+            serialized.all { (key, value) -> other.serialized[key]?.contentEquals(value) == true }
 
-    override fun hashCode(): Int = bytes.hashCode()
+    // Map.hashCode would hash the arrays by identity, so equal caches would hash differently.
+    override fun hashCode(): Int = serialized.entries.sumOf { (key, value) -> key.hashCode() xor value.contentHashCode() }
 
     /**
      * Returns a human-readable string representation of the cache contents.
