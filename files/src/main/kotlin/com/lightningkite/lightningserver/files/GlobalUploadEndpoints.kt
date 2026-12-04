@@ -33,7 +33,7 @@ public class GlobalUploadEndpoints(
     public val filePath: String = "uploaded",
     public val expiration: Duration = 1.days,
     public val authOptions: AuthRequirement<*> = noAuth,
-    public val foreignUrlHandling: ForeignUrlHandling = ForeignUrlHandling.ERROR,
+    public val foreignUrlHandling: Runtime<ForeignUrlHandling> = Runtime.Constant(ForeignUrlHandling.ERROR),
 ) : ServerBuilder() {
     init {
         sdkSettings.clientInterface = ClientFileUploadEndpoints::class.info()
@@ -91,4 +91,16 @@ public class GlobalUploadEndpoints(
 
     /** Daily cleanup of expired uploads; see [FileUploadBasis.cleanupSchedule]. */
     public val cleanupSchedule: ScheduledTask get() = basis.cleanupSchedule
+
+    @Deprecated("Use a Runtime ForeignUrlHandling")
+    public constructor(
+        files: Runtime<ExternalFileSystem>,
+        database: Runtime<Database>,
+        fileScanner: Runtime<List<FileScanner>>,
+        jailFilePath: String = "upload-jail",
+        filePath: String = "uploaded",
+        expiration: Duration = 1.days,
+        authOptions: AuthRequirement<*> = noAuth,
+        foreignUrlHandling: ForeignUrlHandling,
+    ) : this(files, database, fileScanner, jailFilePath, filePath, expiration, authOptions, Runtime.Constant(foreignUrlHandling))
 }

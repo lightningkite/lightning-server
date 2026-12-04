@@ -135,42 +135,6 @@ class SecureHashTest {
         assertFalse("notAHash".isSlowHash())
     }
 
-    // ========== Java Implementation Tests ==========
-
-    @Test
-    fun `secureHashJava produces valid hash`() {
-        val hash = "password".secureHashJava()
-        assertTrue(hash.isNotEmpty())
-        assertTrue(hash.startsWith("PBKDF2WithHmacSHA512."))
-    }
-
-    @Test
-    fun `secureHashJava is idempotent`() {
-        val password = "myPassword"
-        val hash1 = password.secureHashJava()
-        val hash2 = hash1.secureHashJava()
-        assertEquals(hash1, hash2)
-    }
-
-    @Test
-    fun `checkAgainstHashJava verifies correct password`() {
-        val password = "correctPassword"
-        val hash = password.secureHashJava()
-        assertTrue(password.checkAgainstHashJava(hash))
-    }
-
-    @Test
-    fun `checkAgainstHashJava rejects wrong password`() {
-        val password = "correctPassword"
-        val hash = password.secureHashJava()
-        assertFalse("wrongPassword".checkAgainstHashJava(hash))
-    }
-
-    @Test
-    fun `checkAgainstHashJava returns false for empty hash`() {
-        assertFalse("anyPassword".checkAgainstHashJava(""))
-    }
-
     // Helper to test fast hash verification directly
     private fun String.checkAgainstFastHashDirect(hash: String): Boolean {
         if (hash.isEmpty() || !hash.startsWith("SHA256.")) return false

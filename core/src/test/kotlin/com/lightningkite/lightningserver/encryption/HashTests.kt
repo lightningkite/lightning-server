@@ -29,17 +29,11 @@ class HashTests {
         }
     }
 
-    /**
-     * Performance comparison between Kotlin cryptography library
-     * and Java javax.crypto implementations.
-     */
     @Test
     fun hashPerformance(): Unit = runBlocking {
-        measureTime { repeat(5) { "asdfa".secureHash() } }.also { println("Kotlin: $it") }
-        measureTime { repeat(5) { "asdfa".secureHashJava() } }.also { println("Java: $it") }
+        measureTime { repeat(5) { "asdfa".secureHash() } }.also { println("Hash: $it") }
         val hash = "asdfa".secureHash()
-        measureTime { repeat(5) { "asdfa".checkAgainstHash(hash) } }.also { println("Kotlin: $it") }
-        measureTime { repeat(5) { "asdfa".checkAgainstHashJava(hash) } }.also { println("Java: $it") }
+        measureTime { repeat(5) { "asdfa".checkAgainstHash(hash) } }.also { println("Check: $it") }
     }
 
     /**
@@ -54,23 +48,38 @@ class HashTests {
         assertNotEquals(h1, h2)
     }
 
-    /**
-     * Tests cross-compatibility between Kotlin and Java implementations -
-     * both should be able to verify hashes created by the other.
-     */
+    /** A hash stored before the iteration count was recorded: 100,000 iterations, `prefix.salt.hash`. */
+    private fun unrecordedIterationsHash(password: String): String {
+        val salt = Random.nextBytes(16)
+        val spec = javax.crypto.spec.PBEKeySpec(password.toCharArray(), salt, 100_000, 512)
+        val key = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA512").generateSecret(spec).encoded
+        return "PBKDF2WithHmacSHA512." + Base64.encode(salt) + "." + Base64.encode(key)
+    }
+
     @Test
-    fun hashingIsConsistentWithOld(): Unit = runBlocking {
-        val data = "Hello World"
-        val h1 = data.secureHash()
-        val h2 = data.secureHashJava()
+    fun hashesFromBeforeTheIterationCountWasRecordedStillVerify(): Unit = runBlocking {
+        val old = unrecordedIterationsHash("Hello World")
+        assertTrue("Hello World".checkAgainstHash(old))
+        assertFalse("Hello Worle".checkAgainstHash(old))
+        assertTrue(old.isOutdatedSecureHash())
+    }
 
-        // Internal consistency first
-        assert(data.checkAgainstHash(h1))
-        assert(data.checkAgainstHashJava(h2))
+    @Test
+    fun newHashesRecordTheirIterationCountAndAreCurrent(): Unit = runBlocking {
+        val hash = "Hello World".secureHash()
+        assertEquals("210000", hash.split('.')[1])
+        assertFalse(hash.isOutdatedSecureHash())
+        assertFalse("Hello World".fastHash().isOutdatedSecureHash())
+    }
 
-        // External consistency second
-        assert(data.checkAgainstHashJava(h1))
-        assert(data.checkAgainstHash(h2))
+    @Test
+    fun aHashWithFewerIterationsThanCurrentIsOutdatedButStillVerifies(): Unit = runBlocking {
+        val salt = Random.nextBytes(16)
+        val spec = javax.crypto.spec.PBEKeySpec("Hello World".toCharArray(), salt, 150_000, 512)
+        val key = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA512").generateSecret(spec).encoded
+        val hash = "PBKDF2WithHmacSHA512.150000." + Base64.encode(salt) + "." + Base64.encode(key)
+        assertTrue("Hello World".checkAgainstHash(hash))
+        assertTrue(hash.isOutdatedSecureHash())
     }
 
     // ========== Fast Hash Tests ==========

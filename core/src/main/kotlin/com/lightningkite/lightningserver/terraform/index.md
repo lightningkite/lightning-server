@@ -93,12 +93,12 @@ Constructor:
 - `EncryptedFileSecretSource(file, name, passwordFetcher)`: Explicit file location
 - `EncryptedFileSecretSource(name)`: Uses ~/.lightningserver/{name}.json.enc
 
-Security Features (Version 2):
+Security Features (Version 3):
 
-- AES-256-CBC encryption
-- PBKDF2-HMAC-SHA256 key derivation (100,000 iterations)
-- Random 32-byte salt per file
-- Automatic migration from legacy format (version 1)
+- AES-256-GCM authenticated encryption
+- PBKDF2-HMAC-SHA256 key derivation (600,000 iterations)
+- Random 32-byte salt per save
+- Automatic migration from older formats (versions 1 and 2)
 
 Suitable for local development and testing. For production, consider dedicated secret managers.
 

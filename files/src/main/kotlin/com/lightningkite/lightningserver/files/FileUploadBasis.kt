@@ -61,7 +61,7 @@ public class FileUploadBasis(
     public val jailFilePath: String = "upload-jail",
     public val filePath: String = "uploaded",
     public val expiration: Duration = 1.days,
-    public val foreignUrlHandling: ForeignUrlHandling = ForeignUrlHandling.ERROR,
+    public val foreignUrlHandling: Runtime<ForeignUrlHandling> = Runtime.Constant(ForeignUrlHandling.ERROR),
 ) : ServerBuilder() {
 
     // Defines the table, registers it, and creates its once-per-deploy prepare task.
@@ -116,7 +116,7 @@ public class FileUploadBasis(
         val table = uploadForNextRequestTable()
         ExternalServerFileSerializer(
             fileSystems = listOf(checkedFiles()),
-            foreignUrlHandling = foreignUrlHandling,
+            foreignUrlHandling = foreignUrlHandling(),
             resolveUpload = { raw ->
                 when (val token = tokens.parseOrNull(raw)) {
                     null -> null
@@ -153,9 +153,11 @@ public class FileUploadBasis(
         message = "The uploaded file was rejected by a file scanner.",
     )
 
-    // Claude: an empty folder keeps keys at the root, which is where UploadEarlyEndpoint has always put them.
-    private fun newKey(folder: String): String =
-        if (folder.isEmpty()) "${Uuid.random()}.file" else "$folder/${Uuid.random()}.file"
+    // Claude: an empty folder keeps keys at the root, which is where GlobalUploadEndpoints has always put them.
+    private fun newKey(folder: String, extension: String): String {
+        val name = "${Uuid.random()}.$extension"
+        return if (folder.isEmpty()) name else "$folder/$name"
+    }
 
     /**
      * Returns an upload URL and token for a new file under [folder], for building custom upload endpoints.
@@ -170,7 +172,8 @@ public class FileUploadBasis(
     context(_: ServerRuntime)
     public suspend fun prepare(folder: String): UploadTarget {
         requireValidRelativeFolderPath(folder)
-        val key = newKey(folder)
+        // Claude: the type isn't known until the client uploads; verify renames the scanned copy to match it.
+        val key = newKey(folder, "file")
         // With no scanners there is nothing to promote, so the client uploads straight to the
         // ready location and its token is born scanned.
         val nothingToScan = fileScanner().isEmpty()
@@ -192,6 +195,9 @@ public class FileUploadBasis(
     /**
      * Scans the file [upload] names and promotes it to the ready location, keeping it in the folder it was
      * uploaded to, for building custom verify endpoints.
+     *
+     * The promoted file's extension matches the content type the client uploaded with, or is `.file` when
+     * that type has no known extension.
      *
      * The returned [ServerFile]'s location is the scanned token, not a URL, so it **must** be encoded with
      * [DirectServerFileSerializer], e.g. as the `outputType` of an `explicitApiHttpHandler`. The contextual
@@ -215,8 +221,11 @@ public class FileUploadBasis(
             // window, so a client that re-uploads and verifies again would otherwise
             // overwrite - or, when the rescan fails, delete - a file it had already had
             // certified and handed out. Distinct keys make every certified file immutable.
+            val uploaded = jail().then(parsed.key)
+            // Claude: MediaType.extension returns "unknown" for types it has no mapping for.
+            val extension = uploaded.head()?.type?.extension?.takeUnless { it == "unknown" } ?: "file"
             // Claude: the token is signed, so its folder is one this server chose; keep it.
-            val promotedKey = newKey(parsed.key.substringBeforeLast('/', ""))
+            val promotedKey = newKey(parsed.key.substringBeforeLast('/', ""), extension)
             val safe = ready().then(promotedKey)
 
             // Record the file before creating it. The cleanup task collects by row, so
@@ -230,7 +239,7 @@ public class FileUploadBasis(
             // the client could swap the bytes afterwards through that same upload URL.
             // Nothing can write to the ready location, so once copied the bytes are frozen
             // and the scan below covers exactly what will later be served.
-            jail().then(parsed.key).copyTo(safe)
+            uploaded.copyTo(safe)
             try {
                 fileScanner().scan(safe)
             } catch (cancellation: CancellationException) {
@@ -277,4 +286,15 @@ public class FileUploadBasis(
             }
         }
     }
+
+    @Deprecated("Use a Runtime ForeignUrlHandling")
+    public constructor(
+        files: Runtime<ExternalFileSystem>,
+        database: Runtime<Database>,
+        fileScanner: Runtime<List<FileScanner>>,
+        jailFilePath: String = "upload-jail",
+        filePath: String = "uploaded",
+        expiration: Duration = 1.days,
+        foreignUrlHandling: ForeignUrlHandling,
+    ) : this(files, database, fileScanner, jailFilePath, filePath, expiration, Runtime.Constant(foreignUrlHandling))
 }

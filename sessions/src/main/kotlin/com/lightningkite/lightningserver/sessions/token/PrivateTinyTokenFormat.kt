@@ -14,6 +14,12 @@ import kotlin.io.encoding.Base64
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
+/**
+ * Encrypted tokens: `<principal>/v1/<base64 of the encrypted Authentication in KotlinWireFormat>`.
+ *
+ * The version names the payload's format; a change old servers can't read gets `v2`.  Tokens of another version
+ * read as null.
+ */
 public class PrivateTinyTokenFormat(
     public val cipher: RuntimeDeferred<Cipher> = secretBasis.cipher("tinyToken"),
     public override val expiration: Duration = 5.minutes,
@@ -24,8 +30,8 @@ public class PrivateTinyTokenFormat(
         auth: Authentication<SUBJECT>,
     ): String {
         val now = now()
-        return principal.name + '/' + cipher.await().encrypt(
-            server.internalSerialization.kotlinBytesFormat.encodeToByteArray(
+        return prefix(principal) + cipher.await().encrypt(
+            server.internalSerialization.kotlinWireFormat.encodeToByteArray(
                 Authentication.serializer(principal.subjectSerializer),
                 auth.copy(
                     tokenIssuedAt = now,
@@ -40,13 +46,14 @@ public class PrivateTinyTokenFormat(
         principal: PrincipalType<SUBJECT, ID>,
         value: String,
     ): Authentication<SUBJECT>? {
-        if (!value.startsWith(principal.name + '/')) return null
+        val prefix = prefix(principal)
+        if (!value.startsWith(prefix)) return null
         try {
-            val decoded = Base64.UrlSafe.decode(value.substringAfter('/'))
+            val decoded = Base64.UrlSafe.decode(value.drop(prefix.length))
             val decrypted = cipher.await().decrypt(decoded)
 
             val auth = try {
-                server.internalSerialization.kotlinBytesFormat.decodeFromByteArray(
+                server.internalSerialization.kotlinWireFormat.decodeFromByteArray(
                     Authentication.serializer(principal.subjectSerializer),
                     decrypted
                 )
@@ -60,4 +67,6 @@ public class PrivateTinyTokenFormat(
             throw TokenException("Invalid Token", e)
         }
     }
+
+    private fun prefix(principal: PrincipalType<*, *>): String = "${principal.name}/v1/"
 }

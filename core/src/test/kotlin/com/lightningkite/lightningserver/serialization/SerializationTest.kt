@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.lightningkite.lightningserver.serialization
 
 import kotlinx.serialization.Serializable
@@ -19,6 +21,7 @@ class SerializationTest {
         assertNotNull(serialization.json)
         assertNotNull(serialization.jsonWithoutDefaults)
         assertNotNull(serialization.formDataFormat)
+        assertNotNull(serialization.kotlinWireFormat)
         assertNotNull(serialization.kotlinBytesFormat)
         assertNotNull(serialization.stringArrayFormat)
     }
@@ -75,6 +78,7 @@ class SerializationTest {
         assertEquals(customModule, serialization.json.serializersModule)
         assertEquals(customModule, serialization.jsonWithoutDefaults.serializersModule)
         assertEquals(customModule, serialization.formDataFormat.serializersModule)
+        assertEquals(customModule, serialization.kotlinWireFormat.serializersModule)
         assertEquals(customModule, serialization.kotlinBytesFormat.serializersModule)
         assertEquals(customModule, serialization.stringArrayFormat.serializersModule)
     }

@@ -663,7 +663,9 @@ $indentedScript
                 "load_balancer_arn" - expression("aws_lb.app.arn")
                 "port" - 443
                 "protocol" - "HTTPS"
-                "ssl_policy" - "ELBSecurityPolicy-TLS13-1-2-2021-06"
+                // Same protocols and ciphers as TLS13-1-2-2021-06, plus hybrid post-quantum key exchange
+                // (X25519MLKEM768 etc.) for clients that offer it.
+                "ssl_policy" - "ELBSecurityPolicy-TLS13-1-2-PQ-2025-09"
                 "certificate_arn" - expression("aws_acm_certificate_validation.this.certificate_arn")
                 "default_action" {
                     "type" - "forward"

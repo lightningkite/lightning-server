@@ -87,8 +87,7 @@ class PublicTinyTokenFormatTest {
             val token = execute { format.create(TestUser, auth) }
             assertNotNull(token)
 
-            // Token should start with tt/principal name followed by /
-            assert(token.startsWith("tt/TestUser/")) { "Token should start with tt/principal name" }
+            assert(token.startsWith("tt/TestUser/v1/")) { "Token should start with tt/principal name/version" }
 
             // Read back the token
             val readAuth = execute { format.read(TestUser, token) }
@@ -164,7 +163,7 @@ class PublicTinyTokenFormatTest {
 
             val token = execute { format.create(TestUser, auth) }
 
-            // Token starts with "tt/TestUser/" so reading as OtherUser should return null
+            // Token starts with "tt/TestUser/v1/" so reading as OtherUser should return null
             val result = execute { format.read(OtherUser, token) }
             assertNull(result, "Token for different principal type should return null")
         }
@@ -238,7 +237,7 @@ class PublicTinyTokenFormatTest {
             assertFailsWith<TokenException> {
                 execute {
                     createPublicTinyTokenFormat().read(TestUser, byteArrayOf(1, 2, 3).let { data ->
-                        "tt/TestUser/" + Base64.UrlSafe.encode(
+                        "tt/TestUser/v1/" + Base64.UrlSafe.encode(
                             testBasis.HS256("public-tiny-token-test").sign(data) + data
                         )
                     })

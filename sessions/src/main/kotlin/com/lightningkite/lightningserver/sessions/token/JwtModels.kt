@@ -21,7 +21,8 @@ public data class JwtClaims(
     val scope: String,
     val sid: String? = null,
     val siat: Long, // The Session issue time.
-    val cache: String? = null,
+    // Not `cache`: that claim held KotlinBytesFormat entries, which this can't read, so old tokens' caches are ignored.
+    val wireCache: String? = null,
 )
 
 public open class TokenException(message: String, override val cause: Throwable? = null) : Exception(message)

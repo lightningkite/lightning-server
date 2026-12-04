@@ -11,6 +11,12 @@ import kotlin.io.encoding.Base64
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
+/**
+ * Signed, unencrypted tokens: `tt/<principal>/v1/<base64 of signature + Authentication in KotlinWireFormat>`.
+ *
+ * The version names the payload's format; a change old servers can't read gets `v2`.  Tokens of another version
+ * read as null.
+ */
 public class PublicTinyTokenFormat(
     public val hasher: RuntimeDeferred<Signer> = secretBasis.signer("public-tiny-token"),
     public override val expiration: Duration = 5.minutes,
@@ -23,7 +29,7 @@ public class PublicTinyTokenFormat(
         auth: Authentication<SUBJECT>,
     ): String {
         val now = now()
-        return "tt/${principal.name}/" + server.internalSerialization.kotlinBytesFormat
+        return prefix(principal) + server.internalSerialization.kotlinWireFormat
             .encodeToByteArray(
                 Authentication.serializer(principal.subjectSerializer),
                 auth.copy(
@@ -40,7 +46,7 @@ public class PublicTinyTokenFormat(
         principal: PrincipalType<SUBJECT, ID>,
         value: String,
     ): Authentication<SUBJECT>? {
-        val prefix = "tt/${principal.name}/"
+        val prefix = prefix(principal)
         if (!value.startsWith(prefix)) return null
 
         val decoded = Base64.UrlSafe.decode(value.drop(prefix.length))
@@ -52,7 +58,7 @@ public class PublicTinyTokenFormat(
         if (!hasher.await().verify(data, signature)) throw TokenException("Incorrect signature")
 
         val auth = try {
-            server.internalSerialization.kotlinBytesFormat.decodeFromByteArray(
+            server.internalSerialization.kotlinWireFormat.decodeFromByteArray(
                 Authentication.serializer(principal.subjectSerializer),
                 data
             )
@@ -63,4 +69,6 @@ public class PublicTinyTokenFormat(
         if (auth.expiration != null && now() > auth.expiration!!) throw TokenException("Token has expired")
         return auth
     }
+
+    private fun prefix(principal: PrincipalType<*, *>): String = "tt/${principal.name}/v1/"
 }
