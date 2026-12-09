@@ -23,15 +23,15 @@
         "required_providers": {
             "mongodbatlas": {
                 "source": "mongodb/mongodbatlas",
-                "version": "~> 2.7.0"
+                "version": "~> 2.23.0"
             },
             "grafana": {
                 "source": "grafana/grafana",
-                "version": "~> 4.27.0"
+                "version": "~> 5.2.0"
             },
             "aws": {
                 "source": "hashicorp/aws",
-                "version": "~> 6.34.0"
+                "version": "~> 6.75.0"
             }
         },
         "required_version": "~> 1.0",
