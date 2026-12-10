@@ -22,6 +22,7 @@ import io.netty.handler.codec.http.HttpResponseStatus
 import io.netty.handler.codec.http.HttpUtil
 import io.netty.handler.codec.http.HttpVersion
 import io.netty.handler.codec.http.LastHttpContent
+import io.netty.handler.flush.FlushConsolidationHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -32,7 +33,6 @@ import kotlinx.io.readAtMostTo
 import kotlinx.io.transferFrom
 import java.io.IOException
 import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import io.netty.handler.codec.http.HttpHeaders as NettyHttpHeaders
@@ -231,31 +231,17 @@ private class BlockingResponseSink(private val channel: Channel) : RawSink {
 
 /** A cooperative sink that writes response body chunks, suspending while the client is slow. */
 private class ResponseSuspendingSink(private val channel: Channel) : AbstractSuspendingSink() {
-    /** A flush is on its way to the event loop, and will take everything written before it runs. */
-    private val flushQueued = AtomicBoolean(false)
-
     /**
-     * Queues the bytes, and asks for one flush to cover however many writes land before the event
-     * loop gets to it. A producer writing in small pieces, a row at a time, then pays for a
-     * syscall per batch rather than per piece, while a piece written on its own still goes out
-     * at once. Over the high water mark it flushes and waits, which holds a fast producer back to
-     * the client's pace.
+     * Sends the bytes, waiting over the high water mark, which holds a fast producer back to the
+     * client's pace. Every piece asks to be flushed, so one written on its own goes out at once;
+     * the pipeline's [FlushConsolidationHandler] joins the flushes of pieces written in a run, so
+     * a producer writing a row at a time pays for a syscall per batch rather than per row.
      */
     override suspend fun write(from: Buffer) {
         checkWritable()
         while (from.size > 0L) {
             val piece = minOf(from.size, BODY_BUFFER_BYTES.toLong()).toInt()
-            val future = channel.write(DefaultHttpContent(from.readByteBuf(channel.alloc(), piece)))
-            if (!channel.isWritable) {
-                channel.flush()
-                future.awaitDone()
-            } else if (flushQueued.compareAndSet(false, true)) {
-                channel.eventLoop().execute {
-                    flushQueued.set(false)
-                    channel.flush()
-                }
-            }
-            future.throwIfFailed()
+            channel.writeAwaitingRoom(DefaultHttpContent(from.readByteBuf(channel.alloc(), piece)), throwOnFailure = true)
         }
     }
 

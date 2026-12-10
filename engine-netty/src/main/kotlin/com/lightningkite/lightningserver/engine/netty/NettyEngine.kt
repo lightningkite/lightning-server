@@ -29,6 +29,7 @@ import io.netty.channel.socket.nio.NioServerSocketChannel
 import io.netty.handler.codec.http.HttpServerCodec
 import io.netty.handler.codec.http.websocketx.extensions.compression.WebSocketServerCompressionHandler
 import io.netty.handler.flow.FlowControlHandler
+import io.netty.handler.flush.FlushConsolidationHandler
 import io.netty.handler.timeout.IdleStateHandler
 import io.netty.util.concurrent.GlobalEventExecutor
 import kotlinx.coroutines.*
@@ -264,6 +265,13 @@ public class NettyEngine(
                     }
                     openChannels.add(ch)
                     val p = ch.pipeline()
+                    // Writes that come in a run, such as the pieces of a streamed body, a burst of
+                    // WebSocket frames or pipelined responses, reach the socket in one flush instead
+                    // of one each. A write on its own still goes out on the event loop's next turn.
+                    // First in the pipeline, so it sees every flush whichever handler asked for it.
+                    p.addLast(
+                        FlushConsolidationHandler(FlushConsolidationHandler.DEFAULT_EXPLICIT_FLUSH_AFTER_FLUSHES, true)
+                    )
                     p.addLast(HttpServerCodec())
                     // Bounds what one compressed frame may inflate to. Without it a small frame can
                     // decompress to gigabytes before any size check sees it.

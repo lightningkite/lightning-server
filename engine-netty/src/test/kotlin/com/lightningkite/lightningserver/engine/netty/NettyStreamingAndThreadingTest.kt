@@ -38,7 +38,9 @@ import java.net.http.HttpResponse.BodyHandlers
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -57,6 +59,12 @@ private const val BIG_WRITE_BYTES = 1024 * 1024
 /** Written by the `rows` handler, one small write each. */
 private const val ROWS = 50_000
 
+/** How many times the `bursts` handler writes a few rows back to back and then waits. */
+private const val BURSTS = 25
+
+/** Rows in each of the `bursts` handler's bursts, one small write each. */
+private const val BURST_ROWS = 3
+
 /** The body of the `big` handler: far more than the socket buffers hold, sent as a single message. */
 private const val BIG_RESPONSE_BYTES = 16 * 1024 * 1024
 
@@ -67,6 +75,10 @@ private var uploadSeen = CountDownLatch(1)
 /** Counted down by the test to let the streaming handlers produce the second half of their body. */
 @Volatile
 private var finishStream = CountDownLatch(1)
+
+/** Released by the test, once for each burst of the `bursts` handler it has read all of. */
+@Volatile
+private var burstsRead = Semaphore(0)
 
 /** Counted down when the streamed body the `catches-limit` handler returned is closed. */
 @Volatile
@@ -148,6 +160,16 @@ private object StreamingTestServer : ServerBuilder() {
         })
     }
 
+    // A few rows back to back, then nothing more until the client has all of them, over and over.
+    val bursts = path.path("bursts").get bind HttpHandler<PathSpec0> {
+        HttpResponse(TypedData.suspendingSink(MediaType.Text.Plain) { sink ->
+            repeat(BURSTS) { burst ->
+                repeat(BURST_ROWS) { row -> sink.write(Buffer().apply { writeString("row-$burst-$row\n") }) }
+                while (!burstsRead.tryAcquire()) delay(5)
+            }
+        })
+    }
+
     // A body already in memory, so it goes out as one message however long the client takes over it.
     val big = path.path("big").get bind HttpHandler<PathSpec0> {
         HttpResponse(body = TypedData(Data.Bytes(ByteArray(BIG_RESPONSE_BYTES)), MediaType.Application.OctetStream))
@@ -221,6 +243,7 @@ class NettyStreamingAndThreadingTest {
     ) {
         uploadSeen = CountDownLatch(1)
         finishStream = CountDownLatch(1)
+        burstsRead = Semaphore(0)
         replacedBodyClosed = CountDownLatch(1)
         engine = NettyEngine(StreamingTestServer.build(), disableResponseStreaming = { disableResponseStreaming })
         engine.useFrameworkDefaults()
@@ -246,6 +269,7 @@ class NettyStreamingAndThreadingTest {
     @AfterTest
     fun tearDown() {
         finishStream.countDown()
+        burstsRead.release(BURSTS)
         if (::engine.isInitialized) engine.shutdown()
         if (okHttp.isInitialized()) okHttp.value.dispatcher.executorService.shutdown()
     }
@@ -344,6 +368,30 @@ class NettyStreamingAndThreadingTest {
         var expected = 0
         response.body().forEach { line -> assertEquals("row-${expected++}", line) }
         assertEquals(ROWS, expected)
+    }
+
+    @Test
+    fun `the last of a burst of small writes is not held back`() {
+        // One flush covers a burst of writes. It used to be asked for by the first of them, which
+        // left any write queued behind it unsent until the body's next write. Whether that
+        // happened to a given burst was a matter of timing, hence so many of them.
+        startEngine()
+        val response = http.send(get("/bursts"), BodyHandlers.ofInputStream())
+        assertEquals(200, response.statusCode())
+        response.body().bufferedReader().use { body ->
+            repeat(BURSTS) { burst ->
+                val reading = CompletableFuture.supplyAsync { List(BURST_ROWS) { body.readLine() } }
+                val rows = try {
+                    reading.get(5, TimeUnit.SECONDS)
+                } catch (_: TimeoutException) {
+                    // Lets the handler finish, which is what lets the read above, and so the close, return.
+                    burstsRead.release(BURSTS)
+                    fail("burst $burst: a row written right behind another was not sent while the handler waited")
+                }
+                assertEquals(List(BURST_ROWS) { "row-$burst-$it" }, rows)
+                burstsRead.release()
+            }
+        }
     }
 
     @Test
