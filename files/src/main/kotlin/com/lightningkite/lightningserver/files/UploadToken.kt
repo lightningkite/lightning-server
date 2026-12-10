@@ -3,31 +3,38 @@ package com.lightningkite.lightningserver.files
 import com.lightningkite.lightningserver.encryption.Signer
 import com.lightningkite.lightningserver.encryption.signBlocking
 import com.lightningkite.lightningserver.encryption.verifyBlocking
+import com.lightningkite.services.files.ExternalFile
+import com.lightningkite.services.files.ExternalFileSystem
 import kotlin.io.encoding.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Instant
 
 /**
- * A reference to a file uploaded through [GlobalUploadEndpoints].
+ * A reference to a file uploaded through a [FileUploadBasis].
  *
  * Which variant a token carries is the whole of the upload flow's safety: only [Scanned] names a file
- * that may be used, and only the verify endpoint mints one.
+ * that may be used, and only verify mints one while scanners are configured.
  */
 public sealed interface UploadToken {
-    /** Names the file within whichever location this variant refers to. */
-    public val key: String
-
-    /** Names a file in the jail: the client has somewhere to upload, but nothing has scanned it. */
-    public data class Unscanned(override val key: String) : UploadToken
+    /** The file the token names. */
+    public val file: ExternalFile
 
     /**
-     * Names a file in the ready location, which passed scanning.
+     * Names a file in a jail: the client has somewhere to upload, but nothing has scanned it.
      *
-     * The key is not the one the matching [Unscanned] carried - verify promotes under a fresh key so
+     * [promoteTo] is the folder verify moves the scanned copy into. It rides in the signed token so
+     * that the destination is the one chosen when the upload was prepared, whichever endpoint verifies it.
+     */
+    public data class Unscanned(override val file: ExternalFile, val promoteTo: ExternalFile) : UploadToken
+
+    /**
+     * Names a file in a ready location, which passed scanning.
+     *
+     * The file is not the one the matching [Unscanned] carried - verify promotes under a fresh name so
      * that a certified file is never overwritten by a later upload to the same jail path.
      */
-    public data class Scanned(override val key: String) : UploadToken
+    public data class Scanned(override val file: ExternalFile) : UploadToken
 
     public companion object {
         internal const val UNSCANNED_PREFIX: String = "future:"
@@ -36,28 +43,44 @@ public sealed interface UploadToken {
 }
 
 /**
- * Mints and checks the tokens [GlobalUploadEndpoints] hands to clients.
+ * Mints and checks the tokens a [FileUploadBasis] hands to clients.
  *
- * A token is `<prefix><key>?useUntil=<epoch millis>&token=<signature>`, signed with a key derived from
- * the server's secret basis. Clients treat it as opaque; the signature is what stops one from naming a
- * file it was not given, or from promoting its own upload to [UploadToken.Scanned].
+ * A token is `<prefix><file>?[promoteTo=<folder>&]useUntil=<epoch millis>&token=<signature>`, with files
+ * in their canonical `sf://` form so one set of tokens covers every file system in [fileSystems]. It is
+ * signed with a key derived from the server's secret basis. Clients treat it as opaque; the signature is
+ * what stops one from naming a file it was not given, or from promoting its own upload to
+ * [UploadToken.Scanned].
  *
  * @param signer Signs and verifies tokens. Derive it from the secret basis rather than supplying a
- * bare key - see [GlobalUploadEndpoints].
+ * bare key - see [FileUploadBasis].
  * @param clock Source of truth for expiration checks.
+ * @param fileSystems The file systems a token may name.
  */
 public class UploadTokens(
     private val signer: Signer,
     private val clock: Clock,
+    fileSystems: List<ExternalFileSystem>,
 ) {
+    private val references = ExternalFile.Parser(fileSystems)
+
     /**
      * Produces the signed string form of [token], valid for [expiration] from now.
      */
     public fun sign(token: UploadToken, expiration: Duration): String {
-        require('?' !in token.key && '&' !in token.key) {
-            "An upload key cannot contain query parameters; got '${token.key}'."
+        val named = when (token) {
+            is UploadToken.Unscanned -> listOf(token.file, token.promoteTo)
+            is UploadToken.Scanned -> listOf(token.file)
         }
-        val body = "${token.prefix}${token.key}?useUntil=${clock.now().plus(expiration).toEpochMilliseconds()}"
+        // Canonical paths are escaped, but a file system's name is not, and query syntax in it could
+        // smuggle in a second useUntil.
+        for (file in named) require('?' !in file.toString() && '&' !in file.toString()) {
+            "An upload token cannot name a file containing query syntax; got '$file'."
+        }
+        val (prefix, promoteTo) = when (token) {
+            is UploadToken.Unscanned -> UploadToken.UNSCANNED_PREFIX to "promoteTo=${token.promoteTo}&"
+            is UploadToken.Scanned -> UploadToken.SCANNED_PREFIX to ""
+        }
+        val body = "$prefix${token.file}?${promoteTo}useUntil=${clock.now().plus(expiration).toEpochMilliseconds()}"
         return "$body&token=${Base64.UrlSafe.encode(signer.signBlocking(body.encodeToByteArray()))}"
     }
 
@@ -67,45 +90,42 @@ public class UploadTokens(
      * @return null if [signed] is not one of our tokens at all, so the caller can go on to treat it as
      * something else
      * @throws IllegalArgumentException if it is one of ours but must not be honored - malformed,
-     * expired, or carrying a signature we did not produce
+     * expired, carrying a signature we did not produce, or naming a file system this server lacks
      */
     public fun parseOrNull(signed: String): UploadToken? {
-        val token = signed.substringBefore('?').let {
-            when {
-                it.startsWith(UploadToken.SCANNED_PREFIX) ->
-                    UploadToken.Scanned(it.removePrefix(UploadToken.SCANNED_PREFIX))
-
-                it.startsWith(UploadToken.UNSCANNED_PREFIX) ->
-                    UploadToken.Unscanned(it.removePrefix(UploadToken.UNSCANNED_PREFIX))
-
-                else -> return null
-            }
+        val path = signed.substringBefore('?')
+        val isScanned = when {
+            path.startsWith(UploadToken.SCANNED_PREFIX) -> true
+            path.startsWith(UploadToken.UNSCANNED_PREFIX) -> false
+            else -> return null
         }
 
-        val params = signed.substringAfter('?', "")
+        // Signed over the token without its signature, exactly as `sign` built it.
+        val body = signed.substringBefore("&token=")
+        val signature = signed.substringAfter("&token=", "")
+        require(signature.isNotEmpty()) { "Upload token has no signature." }
+        val params = body.substringAfter('?', "")
             .split('&')
             .associate { it.substringBefore('=') to it.substringAfter('=', "") }
         val useUntil = params["useUntil"]?.toLongOrNull()
             ?: throw IllegalArgumentException("Upload token has no valid 'useUntil'.")
-        val signature = params["token"]
-            ?: throw IllegalArgumentException("Upload token has no signature.")
 
         // Expiry is checked before the signature only because it needs no crypto; a token failing
         // either check is refused just the same.
         if (Instant.fromEpochMilliseconds(useUntil) <= clock.now())
             throw IllegalArgumentException("Upload token has expired.")
-
-        // Signed over the token without its signature, exactly as `sign` built it.
-        val body = "${signed.substringBefore('?')}?useUntil=$useUntil"
         if (!signer.verifyBlocking(body.encodeToByteArray(), Base64.UrlSafe.decode(signature)))
             throw IllegalArgumentException("Upload token signature is not valid.")
 
-        return token
-    }
-
-    private val UploadToken.prefix: String
-        get() = when (this) {
-            is UploadToken.Unscanned -> UploadToken.UNSCANNED_PREFIX
-            is UploadToken.Scanned -> UploadToken.SCANNED_PREFIX
+        return if (isScanned) {
+            UploadToken.Scanned(references.parse(path.removePrefix(UploadToken.SCANNED_PREFIX)))
+        } else {
+            val promoteTo = params["promoteTo"]
+                ?: throw IllegalArgumentException("Unscanned upload token has no 'promoteTo'.")
+            UploadToken.Unscanned(
+                file = references.parse(path.removePrefix(UploadToken.UNSCANNED_PREFIX)),
+                promoteTo = references.parse(promoteTo),
+            )
         }
+    }
 }

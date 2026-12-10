@@ -34,16 +34,21 @@ object FileServer : ServerBuilder() {
         AnnotationValidators.StandardWithExternalModule() + AnnotationValidators.Files()
     }
 
-    // Shared upload machinery: tokens, the ServerFile serializer, cleanup.  Include exactly one.
+    // Shared upload machinery: tokens, the ServerFile serializer, cleanup.  Include exactly one,
+    // listing every file system the server stores files in.
     val uploads = path.path("uploads") include FileUploadBasis(
-        files = files,
+        fileSystems = Runtime { listOf(files()) },
         database = database,
         fileScanner = Runtime.Constant(listOf()),
     )
 
+    // Where uploads wait for scanning, and where scanned files live.
+    val jail = Runtime { files().root.then("upload-jail") }
+    val ready = Runtime { files().root.then("uploaded") }
+
     // GET /documents/upload and POST /documents/upload/verify
     val documentUpload = path.path("documents").path("upload") include
-        UploadEndpoints(uploads, "documents", noAuth)
+        UploadEndpoints(uploads, jail, ready, "documents", noAuth)
 
     // Serves (and accepts PUTs to) the local file system's signed URLs.
     val served = path.path("files") include FileSystemEndpoints(files)

@@ -26,13 +26,20 @@ private val logger = KotlinLogging.logger {}
 
 /**
  * Holds what every early upload shares: the tokens, the ServerFile serializer, the tracking table and
- * its cleanup. It declares no endpoints of its own; [UploadEndpoints] modules declare those.
+ * its cleanup. It declares no endpoints of its own; [UploadEndpoints] modules declare those, each saying
+ * where its files go.
  *
- * Include it once, then give each place that accepts uploads its own [UploadEndpoints]:
+ * Include it once, listing every file system the server stores files in, then give each place that
+ * accepts uploads its own [UploadEndpoints]:
  * ```kotlin
- * val uploads = path.path("uploads") include FileUploadBasis(files, database, fileScanner = Runtime { listOf() })
- * val avatarUpload = path.path("users").path("avatar-upload") module
- *     UploadEndpoints(uploads, "users/avatars", UserAuth.require())
+ * val uploads = path.path("uploads") include FileUploadBasis(Runtime { listOf(files(), media()) }, database, Runtime { listOf() })
+ * val avatarUpload = path.path("users").path("avatar-upload") module UploadEndpoints(
+ *     uploads,
+ *     jail = Runtime { media().root.then("upload-jail") },
+ *     ready = Runtime { media().root.then("uploaded") },
+ *     folder = "users/avatars",
+ *     auth = UserAuth.require(),
+ * )
  * ```
  *
  * Flow:
@@ -46,20 +53,21 @@ private val logger = KotlinLogging.logger {}
  * - When file scanners are configured, verify is **required**, not an optimization: a token for an
  *   unscanned upload is rejected during deserialization. With no scanners configured there is nothing
  *   to scan, so the first token is already usable and verify is a no-op.
- * - The file system must sign the references it issues whenever scanners are configured, or a client
- *   can simply name the jail file instead of verifying it; this is checked, and fails loudly.
+ * - A jail's file system must sign the references it issues whenever scanners are configured, or a
+ *   client can simply name the jail file instead of verifying it; this is checked, and fails loudly.
  * - Turning scanning on is not retroactive. Tokens minted while no scanners were configured name
  *   files the client uploaded straight to the ready location, and stay usable until they expire
  *   ([expiration]), so scanning only covers everything once the outstanding ones have aged out.
  * - Upload tokens are time-limited by [expiration]. Ensure your client uses them promptly.
  * - This installs the contextual ServerFile serializer, so a server should include only one basis.
+ *
+ * @param fileSystems Every file system whose files the server serializes. Each jail and ready location
+ * must be on one of them.
  */
 public class FileUploadBasis(
-    public val files: Runtime<ExternalFileSystem>,
+    public val fileSystems: Runtime<List<ExternalFileSystem>>,
     public val database: Runtime<Database>,
     public val fileScanner: Runtime<List<FileScanner>>,
-    public val jailFilePath: String = "upload-jail",
-    public val filePath: String = "uploaded",
     public val expiration: Duration = 1.days,
     public val foreignUrlHandling: ForeignUrlHandling = ForeignUrlHandling.ERROR,
 ) : ServerBuilder() {
@@ -67,55 +75,28 @@ public class FileUploadBasis(
     // Defines the table, registers it, and creates its once-per-deploy prepare task.
     private val uploadForNextRequestTable = database.registerTable<UploadForNextRequest>("UploadForNextRequest")
 
-    /**
-     * The file system, with the precondition the jail/ready split depends on checked once before
-     * anything uses it.
-     *
-     * Everything here resolves the file system through this rather than through [files], so no entry
-     * point can reach storage without the check having run.
-     */
-    private val checkedFiles: Runtime<ExternalFileSystem> = Runtime.Cached {
-        files().also {
-            require(fileScanner().isEmpty() || it.referencesAreUnforgeable) {
-                "File scanning cannot be enforced on file system '${it.name}': it does not sign the " +
-                    "references it issues, so a client can name the unscanned jail file directly " +
-                    "rather than going through the verify endpoint. Give it a signedUrlDuration, or " +
-                    "configure no scanners."
-            }
-        }
-    }
-
-    /** Where a client's presigned upload lands while it is still untrusted. */
-    private val jail: Runtime<ExternalFile> = Runtime.Cached { checkedFiles().root.then(jailFilePath) }
-
-    /**
-     * Where scanned files live. Nothing hands out a presigned upload URL for this location while
-     * scanners are configured, which is what lets verify freeze a file's bytes by copying here.
-     */
-    private val ready: Runtime<ExternalFile> = Runtime.Cached { checkedFiles().root.then(filePath) }
-
     private val uploadSigner: Runtime<Signer> = secretBasis.signerBlocking("upload-files")
 
     /** Mints and checks the tokens handed to clients. */
-    public val tokens: Runtime<UploadTokens> = Runtime.Cached { UploadTokens(uploadSigner(), engine.clock) }
+    public val tokens: Runtime<UploadTokens> =
+        Runtime.Cached { UploadTokens(uploadSigner(), engine.clock, fileSystems()) }
 
     /**
      * Contextual serializer used for ServerFile values.
      *
-     * It resolves this basis's tokens and nothing else: it holds no scanners and cannot name the
-     * jail location, so it has no way to turn an unscanned upload into a usable ServerFile.
+     * It resolves this basis's tokens and nothing else: it holds no scanners and cannot name a jail
+     * location, so it has no way to turn an unscanned upload into a usable ServerFile.
      *
      * That only closes the token path. A client can still submit a plain URL, which falls through to
      * [ExternalFileSystem.parseExternalUrl] - safe while the file system signs its URLs, and not safe
      * when it does not, since an unsigned backend accepts any path a client cares to name, jail
-     * included. Configure the file system with signing on whenever scanners are in use.
+     * included. Configure a jail's file system with signing on whenever scanners are in use.
      */
     public val serializer: Runtime<ExternalServerFileSerializer> = Runtime.Cached {
-        val ready = ready()
         val tokens = tokens()
         val table = uploadForNextRequestTable()
         ExternalServerFileSerializer(
-            fileSystems = listOf(checkedFiles()),
+            fileSystems = fileSystems(),
             foreignUrlHandling = foreignUrlHandling,
             resolveUpload = { raw ->
                 when (val token = tokens.parseOrNull(raw)) {
@@ -125,7 +106,7 @@ public class FileUploadBasis(
                         "This file has not been scanned yet. Send its token to the verify endpoint and use what that returns."
                     )
 
-                    is UploadToken.Scanned -> ready.then(token.key).also { file ->
+                    is UploadToken.Scanned -> token.file.also { file ->
                         // The row exists only to keep the file alive until something claims it; now that
                         // something has, drop it so the cleanup task doesn't delete a file in use.
                         runBlocking {
@@ -153,45 +134,54 @@ public class FileUploadBasis(
         message = "The uploaded file was rejected by a file scanner.",
     )
 
-    // Claude: an empty folder keeps keys at the root, which is where UploadEarlyEndpoint has always put them.
-    private fun newKey(folder: String): String =
-        if (folder.isEmpty()) "${Uuid.random()}.file" else "$folder/${Uuid.random()}.file"
+    private fun newName(): String = "${Uuid.random()}.file"
 
     /**
      * Returns an upload URL and token for a new file under [folder], for building custom upload endpoints.
      *
-     * This does not authorize the caller, so prefer [UploadEndpoints], which does. A caller must authorize
-     * the request itself, and must choose [folder] on the server: it is signed into the token and [verify]
-     * trusts it, so a folder taken from the client lets the client place files anywhere in storage.
+     * The client uploads into [jail]; verify promotes the scanned copy into [ready]. With no scanners
+     * configured, the client uploads straight into [ready] instead.
      *
-     * @throws IllegalArgumentException if [folder] is not a valid folder; see [requireValidRelativeFolderPath].
+     * This does not authorize the caller, so prefer [UploadEndpoints], which does. A caller must authorize
+     * the request itself, and must choose every argument on the server: they are signed into the token and
+     * [verify] trusts them, so a location taken from the client lets the client place files anywhere in storage.
+     *
+     * @throws IllegalArgumentException if [folder] is not a valid folder (see [requireValidRelativeFolderPath]),
+     * if [jail] or [ready] is on a file system missing from [fileSystems], or if scanners are configured and
+     * [jail]'s file system does not sign the references it issues.
      */
-    @Unsafe("The caller must authorize the request, and the folder must be chosen by the server")
+    @Unsafe("The caller must authorize the request, and every argument must be chosen by the server")
     context(_: ServerRuntime)
-    public suspend fun prepare(folder: String): UploadTarget {
+    public suspend fun prepare(jail: ExternalFile, ready: ExternalFile, folder: String): UploadTarget {
         requireValidRelativeFolderPath(folder)
-        val key = newKey(folder)
+        val known = fileSystems().map { it.name }
+        for (location in listOf(jail, ready)) require(location.fileSystem.name in known) {
+            "Upload location '$location' is on a file system missing from this basis's fileSystems: $known"
+        }
         // With no scanners there is nothing to promote, so the client uploads straight to the
         // ready location and its token is born scanned.
         val nothingToScan = fileScanner().isEmpty()
-        val target = (if (nothingToScan) ready() else jail()).then(key)
+        require(nothingToScan || jail.fileSystem.referencesAreUnforgeable) {
+            "File scanning cannot be enforced on file system '${jail.fileSystem.name}': it does not sign the " +
+                "references it issues, so a client can name the unscanned jail file directly " +
+                "rather than going through the verify endpoint. Give it a signedUrlDuration, or " +
+                "configure no scanners."
+        }
+        val target = (if (nothingToScan) ready else jail).then(folder, newName())
         uploadForNextRequestTable().insertOne(
             UploadForNextRequest(expires = now().plus(expiration), file = target.serverFile)
         )
+        val token = if (nothingToScan) UploadToken.Scanned(target)
+        else UploadToken.Unscanned(target, promoteTo = ready.then(folder))
         return UploadTarget(
             uploadUrl = target.uploadUrl(expiration),
-            token = UnverifiedUploadToken(
-                tokens().sign(
-                    if (nothingToScan) UploadToken.Scanned(key) else UploadToken.Unscanned(key),
-                    expiration,
-                )
-            ),
+            token = UnverifiedUploadToken(tokens().sign(token, expiration)),
         )
     }
 
     /**
-     * Scans the file [upload] names and promotes it to the ready location, keeping it in the folder it was
-     * uploaded to, for building custom verify endpoints.
+     * Scans the file [upload] names and promotes it to the ready folder chosen when it was prepared, for
+     * building custom verify endpoints.
      *
      * The returned [ServerFile]'s location is the scanned token, not a URL, so it **must** be encoded with
      * [DirectServerFileSerializer], e.g. as the `outputType` of an `explicitApiHttpHandler`. The contextual
@@ -210,14 +200,12 @@ public class FileUploadBasis(
         is UploadToken.Scanned -> ServerFile(upload.raw)
 
         is UploadToken.Unscanned -> {
-            // Promote under a fresh server-chosen key rather than reusing the client's. The
+            // Promote under a fresh server-chosen name rather than reusing the client's. The
             // jail stays writable through the presigned upload URL for the whole expiration
             // window, so a client that re-uploads and verifies again would otherwise
             // overwrite - or, when the rescan fails, delete - a file it had already had
-            // certified and handed out. Distinct keys make every certified file immutable.
-            // Claude: the token is signed, so its folder is one this server chose; keep it.
-            val promotedKey = newKey(parsed.key.substringBeforeLast('/', ""))
-            val safe = ready().then(promotedKey)
+            // certified and handed out. Distinct names make every certified file immutable.
+            val safe = parsed.promoteTo.then(newName())
 
             // Record the file before creating it. The cleanup task collects by row, so
             // inserting first means a crash anywhere below leaves a tracked file rather
@@ -230,7 +218,7 @@ public class FileUploadBasis(
             // the client could swap the bytes afterwards through that same upload URL.
             // Nothing can write to the ready location, so once copied the bytes are frozen
             // and the scan below covers exactly what will later be served.
-            jail().then(parsed.key).copyTo(safe)
+            parsed.file.copyTo(safe)
             try {
                 fileScanner().scan(safe)
             } catch (cancellation: CancellationException) {
@@ -240,7 +228,7 @@ public class FileUploadBasis(
                 throw cancellation
             } catch (e: Exception) {
                 // Nothing can reference an unscanned ready file - only the line below mints
-                // a Scanned token, and promotedKey is unguessable - so this is prompt
+                // a Scanned token, and its name is unguessable - so this is prompt
                 // hygiene rather than the thing keeping us safe. Suppress rather than mask:
                 // the scan failure is the error worth reporting.
                 try {
@@ -260,7 +248,7 @@ public class FileUploadBasis(
             // The jail copy is deliberately left in place: its own row expires and the
             // cleanup task collects it, and leaving it lets a client that lost our response
             // retry without re-uploading.
-            ServerFile(tokens().sign(UploadToken.Scanned(promotedKey), expiration))
+            ServerFile(tokens().sign(UploadToken.Scanned(safe), expiration))
         }
     }
 

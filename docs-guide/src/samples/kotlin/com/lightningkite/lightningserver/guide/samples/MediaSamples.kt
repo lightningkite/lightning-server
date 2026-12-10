@@ -31,7 +31,7 @@ object GalleryServer : ServerBuilder() {
     val files = setting("files", ExternalFileSystem.Settings())
 
     // Resolving a ServerFile to storage needs the serializer an upload basis installs.
-    val uploads = path.path("uploads") include FileUploadBasis(files, database, Runtime.Constant(listOf()))
+    val uploads = path.path("uploads") include FileUploadBasis(Runtime { listOf(files()) }, database, Runtime.Constant(listOf()))
 
     val photoInfo = database.modelInfo<HasId<*>?, GalleryPhoto, Uuid>(
         auth = noAuth,
@@ -58,7 +58,7 @@ object GalleryServer : ServerBuilder() {
 object BackgroundGalleryServer : ServerBuilder() {
     val database = setting("database", Database.Settings())
     val files = setting("files", ExternalFileSystem.Settings())
-    val uploads = path.path("uploads") include FileUploadBasis(files, database, Runtime.Constant(listOf()))
+    val uploads = path.path("uploads") include FileUploadBasis(Runtime { listOf(files()) }, database, Runtime.Constant(listOf()))
 
     val photoInfo = database.modelInfo<HasId<*>?, GalleryPhoto, Uuid>(
         auth = noAuth,

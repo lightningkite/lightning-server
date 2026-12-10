@@ -41,8 +41,6 @@ private class ControlledScanner(override val context: SettingContext) : FileScan
     override suspend fun healthCheck(): HealthStatus = HealthStatus(HealthStatus.Level.OK)
 }
 
-private fun ExternalFileSystem.jailed(key: String): ExternalFile = root.then("upload-jail").then(key)
-private fun ExternalFileSystem.promoted(key: String): ExternalFile = root.then("uploaded").then(key)
 
 private fun decode(ser: ExternalServerFileSerializer, token: String): ServerFile =
     Json { serializersModule = serializersModuleOf(ser) }.decodeFromJsonElement(ser, JsonPrimitive(token))
@@ -94,8 +92,8 @@ class UploadEarlyScanningTest {
         database set Database.Settings()
     }) {
         val prepare = uploadEarly.endpoint.test(null, Unit)
-        val key = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.key
-        files().jailed(key).put(TypedData.text("hello", MediaType.Text.Plain))
+        val jailed = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.file
+        jailed.put(TypedData.text("hello", MediaType.Text.Plain))
 
         assertFailsWith<IllegalArgumentException> {
             decode(uploadEarly.serializer(), prepare.token.raw)
@@ -108,16 +106,16 @@ class UploadEarlyScanningTest {
         database set Database.Settings()
     }) {
         val prepare = uploadEarly.endpoint.test(null, Unit)
-        val key = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.key
-        files().jailed(key).put(TypedData.text("hello", MediaType.Text.Plain))
+        val jailed = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.file
+        jailed.put(TypedData.text("hello", MediaType.Text.Plain))
 
         val verified = uploadEarly.verify.test(null, prepare.token)
 
-        val promoted = assertIs<UploadToken.Scanned>(uploadEarly.tokens().parseOrNull(verified.location)).key
-        assertNotEquals(key, promoted, "Promotion must not reuse the client's jail key")
-        assertEquals("hello", files().promoted(promoted).get()!!.text())
+        val promoted = assertIs<UploadToken.Scanned>(uploadEarly.tokens().parseOrNull(verified.location)).file
+        assertNotEquals(jailed.name, promoted.name, "Promotion must not reuse the client's jail name")
+        assertEquals("hello", promoted.get()!!.text())
         assertEquals(
-            files().promoted(promoted).serverFile.location,
+            promoted.serverFile.location,
             decode(uploadEarly.serializer(), verified.location).location
         )
     }
@@ -132,8 +130,8 @@ class UploadEarlyScanningTest {
         database set Database.Settings()
     }) {
         val prepare = uploadEarly.endpoint.test(null, Unit)
-        val key = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.key
-        files().jailed(key).put(TypedData.text("hello", MediaType.Text.Plain))
+        val jailed = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.file
+        jailed.put(TypedData.text("hello", MediaType.Text.Plain))
 
         uploadEarly.verify.test(null, prepare.token)
 
@@ -156,8 +154,7 @@ class UploadEarlyScanningTest {
         database set Database.Settings()
     }) {
         val prepare = uploadEarly.endpoint.test(null, Unit)
-        val key = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.key
-        val jailed = files().jailed(key)
+        val jailed = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.file
         jailed.put(TypedData.text("benign", MediaType.Text.Plain))
 
         // The client's presigned upload URL stays live for the whole expiration window, so it can
@@ -165,11 +162,11 @@ class UploadEarlyScanningTest {
         ScanControl.behavior = { jailed.put(TypedData.text("malicious", MediaType.Text.Plain)) }
 
         val verified = uploadEarly.verify.test(null, prepare.token)
-        val promoted = uploadEarly.tokens().parseOrNull(verified.location)!!.key
+        val promoted = uploadEarly.tokens().parseOrNull(verified.location)!!.file
 
         assertEquals(
             "benign",
-            files().promoted(promoted).get()!!.text(),
+            promoted.get()!!.text(),
             "The promoted file must be the bytes that were scanned"
         )
         assertEquals("benign", decode(uploadEarly.serializer(), verified.location).externalFile.get()!!.text())
@@ -183,8 +180,8 @@ class UploadEarlyScanningTest {
     }) {
         ScanControl.behavior = { throw FileScanException("infected") }
         val prepare = uploadEarly.endpoint.test(null, Unit)
-        val key = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.key
-        files().jailed(key).put(TypedData.text("malicious", MediaType.Text.Plain))
+        val jailed = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.file
+        jailed.put(TypedData.text("malicious", MediaType.Text.Plain))
 
         assertFailsWith<BadRequestException> { uploadEarly.verify.test(null, prepare.token) }
 
@@ -194,7 +191,7 @@ class UploadEarlyScanningTest {
             "A file that failed scanning must not remain promoted"
         )
         // Failures are left in the jail deliberately; the expiry cleanup collects them.
-        assertNotNull(files().jailed(key).get(), "The rejected upload should stay in the jail")
+        assertNotNull(jailed.get(), "The rejected upload should stay in the jail")
     }
 
     /**
@@ -207,16 +204,16 @@ class UploadEarlyScanningTest {
         database set Database.Settings()
     }) {
         val prepare = uploadEarly.endpoint.test(null, Unit)
-        val key = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.key
-        files().jailed(key).put(TypedData.text("benign", MediaType.Text.Plain))
-        val first = uploadEarly.tokens().parseOrNull(uploadEarly.verify.test(null, prepare.token).location)!!.key
+        val jailed = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.file
+        jailed.put(TypedData.text("benign", MediaType.Text.Plain))
+        val first = uploadEarly.tokens().parseOrNull(uploadEarly.verify.test(null, prepare.token).location)!!.file
 
-        files().jailed(key).put(TypedData.text("second", MediaType.Text.Plain))
-        val second = uploadEarly.tokens().parseOrNull(uploadEarly.verify.test(null, prepare.token).location)!!.key
+        jailed.put(TypedData.text("second", MediaType.Text.Plain))
+        val second = uploadEarly.tokens().parseOrNull(uploadEarly.verify.test(null, prepare.token).location)!!.file
 
         assertNotEquals(first, second, "Each verify must promote to its own file")
-        assertEquals("benign", files().promoted(first).get()!!.text())
-        assertEquals("second", files().promoted(second).get()!!.text())
+        assertEquals("benign", first.get()!!.text())
+        assertEquals("second", second.get()!!.text())
     }
 
     /**
@@ -229,15 +226,15 @@ class UploadEarlyScanningTest {
         database set Database.Settings()
     }) {
         val prepare = uploadEarly.endpoint.test(null, Unit)
-        val key = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.key
-        files().jailed(key).put(TypedData.text("benign", MediaType.Text.Plain))
-        val certified = uploadEarly.tokens().parseOrNull(uploadEarly.verify.test(null, prepare.token).location)!!.key
+        val jailed = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.file
+        jailed.put(TypedData.text("benign", MediaType.Text.Plain))
+        val certified = uploadEarly.tokens().parseOrNull(uploadEarly.verify.test(null, prepare.token).location)!!.file
 
         ScanControl.behavior = { throw FileScanException("infected") }
-        files().jailed(key).put(TypedData.text("malicious", MediaType.Text.Plain))
+        jailed.put(TypedData.text("malicious", MediaType.Text.Plain))
         assertFailsWith<BadRequestException> { uploadEarly.verify.test(null, prepare.token) }
 
-        assertEquals("benign", files().promoted(certified).get()!!.text(), "The certified file must survive")
+        assertEquals("benign", certified.get()!!.text(), "The certified file must survive")
     }
 
     /** Verifying an already-verified token is a no-op so a client can safely retry. */
@@ -247,8 +244,8 @@ class UploadEarlyScanningTest {
         database set Database.Settings()
     }) {
         val prepare = uploadEarly.endpoint.test(null, Unit)
-        val key = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.key
-        files().jailed(key).put(TypedData.text("hello", MediaType.Text.Plain))
+        val jailed = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.file
+        jailed.put(TypedData.text("hello", MediaType.Text.Plain))
         val verified = uploadEarly.verify.test(null, prepare.token)
 
         assertEquals(verified, uploadEarly.verify.test(null, UnverifiedUploadToken(verified.location)))
@@ -261,8 +258,8 @@ class UploadEarlyScanningTest {
         database set Database.Settings()
     }) {
         val prepare = uploadEarly.endpoint.test(null, Unit)
-        val key = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.key
-        val forged = UnverifiedUploadToken(prepare.token.raw.replace(key, "someone-elses.file"))
+        val jailed = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.file
+        val forged = UnverifiedUploadToken(prepare.token.raw.replace(jailed.name, "someone-elses.file"))
         assertFailsWith<IllegalArgumentException> { uploadEarly.verify.test(null, forged) }
     }
 }

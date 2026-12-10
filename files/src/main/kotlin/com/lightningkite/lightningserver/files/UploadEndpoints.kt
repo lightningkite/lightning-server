@@ -1,6 +1,7 @@
 package com.lightningkite.lightningserver.files
 
 import com.lightningkite.lightningserver.auth.AuthRequirement
+import com.lightningkite.lightningserver.definition.Runtime
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
 import com.lightningkite.lightningserver.http.get
 import com.lightningkite.lightningserver.http.post
@@ -14,6 +15,7 @@ import com.lightningkite.lightningserver.typed.sdk.SdkModule.Companion.defaultIn
 import com.lightningkite.services.data.Unsafe
 import com.lightningkite.services.database.HasId
 import com.lightningkite.services.files.DirectServerFileSerializer
+import com.lightningkite.services.files.ExternalFile
 import com.lightningkite.services.files.ServerFile
 
 /**
@@ -23,15 +25,21 @@ import com.lightningkite.services.files.ServerFile
  */
 public fun <USER : HasId<*>?> UploadEndpoints(
     basis: FileUploadBasis,
+    jail: Runtime<ExternalFile>,
+    ready: Runtime<ExternalFile>,
     folder: String,
-    auth: AuthRequirement<USER>
+    auth: AuthRequirement<USER>,
 ): UploadEndpoints<USER> {
     requireValidRelativeFolderPath(folder)
-    return UploadEndpoints(basis, auth) { folder }
+    return UploadEndpoints(basis, jail, ready, auth) { folder }
 }
 
 /**
  * Upload endpoints that store files under the folder [folder] returns, for callers passing [auth].
+ *
+ * A client uploads into [jail], and verify promotes the scanned copy into [ready]; with no scanners
+ * configured, uploads go straight into [ready]. Both must be on one of [FileUploadBasis.fileSystems], and
+ * different modules may use different file systems.
  *
  * Tokens, the ServerFile serializer and cleanup come from the shared [basis], so a file uploaded here
  * is used in later requests like any other upload. Declare one of these wherever a feature accepts
@@ -40,13 +48,15 @@ public fun <USER : HasId<*>?> UploadEndpoints(
  *
  * [folder] runs on every upload, so it can sort files by who is uploading:
  * ```kotlin
- * UploadEndpoints(uploads, UserAuth.require()) { "users/${auth.rawId}/avatars" }
+ * UploadEndpoints(uploads, jail, ready, UserAuth.require()) { "users/${auth.rawId}/avatars" }
  * ```
  * It must return a valid folder (see [requireValidRelativeFolderPath]); anything else fails the upload with an
  * [IllegalArgumentException].
  */
 public class UploadEndpoints<USER : HasId<*>?>(
     public val basis: FileUploadBasis,
+    public val jail: Runtime<ExternalFile>,
+    public val ready: Runtime<ExternalFile>,
     public val auth: AuthRequirement<USER>,
     private val folder: suspend context(ServerRuntime) AuthAccess<USER>.() -> String,
 ) : ServerBuilder() {
@@ -72,7 +82,7 @@ public class UploadEndpoints<USER : HasId<*>?>(
                 "then use the result as a file in a later request. Both expire in ${basis.expiration}.",
             errorCases = listOf(),
             implementation = { _: Unit ->
-                basis.prepare(folder())
+                basis.prepare(jail(), ready(), folder())
             }
         )
 

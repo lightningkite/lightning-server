@@ -40,11 +40,9 @@ public class GlobalUploadEndpoints(
     }
 
     public val basis: FileUploadBasis = path include FileUploadBasis(
-        files = files,
+        fileSystems = Runtime { listOf(files()) },
         database = database,
         fileScanner = fileScanner,
-        jailFilePath = jailFilePath,
-        filePath = filePath,
         expiration = expiration,
         foreignUrlHandling = foreignUrlHandling,
     )
@@ -67,7 +65,9 @@ public class GlobalUploadEndpoints(
             functionName = "getFileUploadUrl",
             description = "Upload a file to make a request later. Times out in $expiration.",
             errorCases = listOf(),
-            implementation = { _: Unit -> basis.prepare(folder = "") }
+            implementation = { _: Unit ->
+                basis.prepare(jail = files().root.then(jailFilePath), ready = files().root.then(filePath), folder = "")
+            }
         )
 
     /**

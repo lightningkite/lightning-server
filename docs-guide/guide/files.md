@@ -47,16 +47,21 @@ object FileServer : ServerBuilder() {
         AnnotationValidators.StandardWithExternalModule() + AnnotationValidators.Files()
     }
 
-    // Shared upload machinery: tokens, the ServerFile serializer, cleanup.  Include exactly one.
+    // Shared upload machinery: tokens, the ServerFile serializer, cleanup.  Include exactly one,
+    // listing every file system the server stores files in.
     val uploads = path.path("uploads") include FileUploadBasis(
-        files = files,
+        fileSystems = Runtime { listOf(files()) },
         database = database,
         fileScanner = Runtime.Constant(listOf()),
     )
 
+    // Where uploads wait for scanning, and where scanned files live.
+    val jail = Runtime { files().root.then("upload-jail") }
+    val ready = Runtime { files().root.then("uploaded") }
+
     // GET /documents/upload and POST /documents/upload/verify
     val documentUpload = path.path("documents").path("upload") include
-        UploadEndpoints(uploads, "documents", noAuth)
+        UploadEndpoints(uploads, jail, ready, "documents", noAuth)
 
     // Serves (and accepts PUTs to) the local file system's signed URLs.
     val served = path.path("files") include FileSystemEndpoints(files)
@@ -137,7 +142,22 @@ They all share the one `FileUploadBasis`.  Here `UserAuth` stands for your user 
 
 ```kotlin
 val avatarUpload = path.path("users").path("avatar-upload") include
-    UploadEndpoints(uploads, UserAuth.require()) { "users/${auth.rawId}/avatars" }
+    UploadEndpoints(uploads, jail, ready, UserAuth.require()) { "users/${auth.rawId}/avatars" }
+```
+
+Each `UploadEndpoints` names its own `jail` and `ready` locations, so features can store files on different file
+systems.  Every such file system must be in the basis's `fileSystems`, or uploads fail:
+
+```kotlin
+val media = setting("media", ExternalFileSystem.Settings())
+val uploads = path.path("uploads") include FileUploadBasis(Runtime { listOf(files(), media()) }, database, scanners)
+val photoUpload = path.path("photos").path("upload") include UploadEndpoints(
+    uploads,
+    jail = Runtime { media().root.then("upload-jail") },
+    ready = Runtime { media().root.then("uploaded") },
+    folder = "photos",
+    auth = UserAuth.require(),
+)
 ```
 
 The folder lambda runs on every upload and must return `""` or a relative path with no empty, `.` or `..` segments;
@@ -155,7 +175,7 @@ Pass scanners to `FileUploadBasis.fileScanner` and every upload lands in a jail 
 val scanner = setting("scanner", FileScanner.Settings("mime"))
 
 val uploads = path.path("uploads") include FileUploadBasis(
-    files = files,
+    fileSystems = Runtime { listOf(files()) },
     database = database,
     fileScanner = Runtime { listOf(scanner()) },
 )
@@ -170,7 +190,7 @@ With scanners configured:
 
 - `verify` is required.  A token for an unscanned upload is rejected when a request uses it.
 - A file the scanner rejects fails `verify` with 400 `file-scan-failed`.
-- The file system must sign its URLs (`signedUrlDuration` not `forever`), or startup fails: an unsigned backend
+- A jail's file system must sign its URLs (`signedUrlDuration` not `forever`), or uploads fail: an unsigned backend
   would let a client name the jail file directly.
 - Turning scanning on is not retroactive: tokens issued before stay usable until they expire.
 

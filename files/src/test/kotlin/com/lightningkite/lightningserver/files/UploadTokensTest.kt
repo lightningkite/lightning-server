@@ -4,6 +4,9 @@ import com.lightningkite.lightningserver.encryption.SecretBasis
 import com.lightningkite.lightningserver.encryption.HMAC_Blocking
 import com.lightningkite.lightningserver.encryption.signBlocking
 import com.lightningkite.lightningserver.encryption.signerBlocking
+import com.lightningkite.services.TestSettingContext
+import com.lightningkite.services.files.KotlinxIoExternalFileSystem
+import com.lightningkite.services.kfile.workingDirectory
 import kotlin.test.*
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
@@ -14,19 +17,41 @@ import kotlin.time.Duration.Companion.minutes
  */
 class UploadTokensTest {
 
-    private val tokens = UploadTokens(SecretBasis().signerBlocking("upload-files"), Clock.System)
-    private val other = UploadTokens(SecretBasis().signerBlocking("upload-files"), Clock.System)
+    private val context = TestSettingContext()
+    private val files = KotlinxIoExternalFileSystem("files", context, workingDirectory.then("build/test-files/files"))
+    private val media = KotlinxIoExternalFileSystem("media", context, workingDirectory.then("build/test-files/media"))
+    private val signer = SecretBasis().signerBlocking("upload-files")
+    private val tokens = UploadTokens(signer, Clock.System, listOf(files, media))
+    private val other = UploadTokens(SecretBasis().signerBlocking("upload-files"), Clock.System, listOf(files, media))
+
+    private val abc = files.root.then("uploaded", "abc.file")
+    private val jailed = files.root.then("upload-jail", "abc.file")
+    private val readyFolder = files.root.then("uploaded")
 
     @Test
     fun scannedRoundTrips() {
-        val signed = tokens.sign(UploadToken.Scanned("abc.file"), 1.minutes)
-        assertEquals(UploadToken.Scanned("abc.file"), tokens.parseOrNull(signed))
+        val signed = tokens.sign(UploadToken.Scanned(abc), 1.minutes)
+        assertEquals(UploadToken.Scanned(abc), tokens.parseOrNull(signed))
     }
 
     @Test
     fun unscannedRoundTrips() {
-        val signed = tokens.sign(UploadToken.Unscanned("abc.file"), 1.minutes)
-        assertEquals(UploadToken.Unscanned("abc.file"), tokens.parseOrNull(signed))
+        val signed = tokens.sign(UploadToken.Unscanned(jailed, readyFolder), 1.minutes)
+        assertEquals(UploadToken.Unscanned(jailed, readyFolder), tokens.parseOrNull(signed))
+    }
+
+    @Test
+    fun tokensNameFilesOnEitherFileSystem() {
+        val photo = media.root.then("uploaded", "photo.file")
+        assertEquals(UploadToken.Scanned(photo), tokens.parseOrNull(tokens.sign(UploadToken.Scanned(photo), 1.minutes)))
+    }
+
+    /** A token naming a file system this server lacks cannot be resolved, even with a valid signature. */
+    @Test
+    fun unknownFileSystemIsRejected() {
+        val filesOnly = UploadTokens(signer, Clock.System, listOf(files))
+        val signed = tokens.sign(UploadToken.Scanned(media.root.then("photo.file")), 1.minutes)
+        assertFailsWith<IllegalArgumentException> { filesOnly.parseOrNull(signed) }
     }
 
     /**
@@ -36,7 +61,7 @@ class UploadTokensTest {
      */
     @Test
     fun rewritingThePrefixToClaimScannedIsRejected() {
-        val unscanned = tokens.sign(UploadToken.Unscanned("abc.file"), 1.minutes)
+        val unscanned = tokens.sign(UploadToken.Unscanned(jailed, readyFolder), 1.minutes)
         assertFailsWith<IllegalArgumentException> {
             tokens.parseOrNull(unscanned.replace("future:", "future-prescanned:"))
         }
@@ -53,28 +78,37 @@ class UploadTokensTest {
 
     @Test
     fun expiredTokenIsRejected() {
-        val signed = tokens.sign(UploadToken.Scanned("abc.file"), (-1).minutes)
+        val signed = tokens.sign(UploadToken.Scanned(abc), (-1).minutes)
         assertFailsWith<IllegalArgumentException> { tokens.parseOrNull(signed) }
     }
 
     @Test
     fun signatureFromAnotherSecretIsRejected() {
-        val signed = other.sign(UploadToken.Scanned("abc.file"), 1.minutes)
+        val signed = other.sign(UploadToken.Scanned(abc), 1.minutes)
         assertFailsWith<IllegalArgumentException> { tokens.parseOrNull(signed) }
     }
 
     /** Repointing a valid token at another file must invalidate it - this is the whole point. */
     @Test
-    fun tamperedKeyIsRejected() {
-        val signed = tokens.sign(UploadToken.Scanned("mine.file"), 1.minutes)
+    fun tamperedFileIsRejected() {
+        val signed = tokens.sign(UploadToken.Scanned(files.root.then("mine.file")), 1.minutes)
         val tampered = signed.replace("mine.file", "your.file")
+        assertFailsWith<IllegalArgumentException> { tokens.parseOrNull(tampered) }
+    }
+
+    /** Redirecting where verify promotes to must invalidate the token too. */
+    @Test
+    fun tamperedPromoteToIsRejected() {
+        val signed = tokens.sign(UploadToken.Unscanned(jailed, readyFolder), 1.minutes)
+        val tampered = signed.replace("promoteTo=sf://files/uploaded", "promoteTo=sf://media/uploaded")
+        assertNotEquals(signed, tampered)
         assertFailsWith<IllegalArgumentException> { tokens.parseOrNull(tampered) }
     }
 
     /** Extending a token's life must invalidate it too; the expiry is inside the signed body. */
     @Test
     fun tamperedExpiryIsRejected() {
-        val signed = tokens.sign(UploadToken.Scanned("abc.file"), 1.minutes)
+        val signed = tokens.sign(UploadToken.Scanned(abc), 1.minutes)
         val useUntil = signed.substringAfter("useUntil=").substringBefore('&')
         val tampered = signed.replace(useUntil, (useUntil.toLong() + 60_000).toString())
         assertFailsWith<IllegalArgumentException> { tokens.parseOrNull(tampered) }
@@ -82,23 +116,24 @@ class UploadTokensTest {
 
     @Test
     fun missingSignatureIsRejected() {
-        val signed = tokens.sign(UploadToken.Scanned("abc.file"), 1.minutes)
+        val signed = tokens.sign(UploadToken.Scanned(abc), 1.minutes)
         assertFailsWith<IllegalArgumentException> { tokens.parseOrNull(signed.substringBefore("&token=")) }
     }
 
-    /** A key carrying query syntax could smuggle its own useUntil, so it is refused at signing time. */
+    /** A file system name carrying query syntax could smuggle its own useUntil, so it is refused at signing time. */
     @Test
-    fun keyWithQuerySyntaxIsRefused() {
+    fun fileSystemNameWithQuerySyntaxIsRefused() {
+        val evil = KotlinxIoExternalFileSystem("x?useUntil=99999999999999", context, workingDirectory.then("build/test-files/evil"))
+        val evilTokens = UploadTokens(signer, Clock.System, listOf(evil))
         assertFailsWith<IllegalArgumentException> {
-            tokens.sign(UploadToken.Scanned("abc.file?useUntil=99999999999999"), 1.minutes)
+            evilTokens.sign(UploadToken.Scanned(evil.root.then("abc.file")), 1.minutes)
         }
     }
 
     /**
-     * Wire compatibility: tokens are minted with a key derived from the secret basis under the variant
-     * "upload-files", and live for a day. This endpoint previously signed with
-     * `secretBasis.HMAC_Blocking("upload-files")` directly; `signerBlocking` must wrap that same key so
-     * tokens already in clients' hands keep verifying across a deploy.
+     * Tokens are minted with a key derived from the secret basis under the variant "upload-files".
+     * This endpoint previously signed with `secretBasis.HMAC_Blocking("upload-files")` directly;
+     * `signerBlocking` must wrap that same key.
      */
     @Test
     fun signingKeyMatchesTheDirectHmacDerivation() {
@@ -115,7 +150,7 @@ class UploadTokensTest {
     @Test
     fun signatureIsUrlSafe() {
         repeat(20) {
-            val signed = tokens.sign(UploadToken.Scanned("file-$it.file"), 1.minutes)
+            val signed = tokens.sign(UploadToken.Scanned(files.root.then("file-$it.file")), 1.minutes)
             val signature = signed.substringAfter("&token=")
             assertFalse('+' in signature || '/' in signature, "Signature must be URL-safe base64: $signature")
         }
