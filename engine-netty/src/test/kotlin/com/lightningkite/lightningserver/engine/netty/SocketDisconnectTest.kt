@@ -34,6 +34,14 @@ private object DisconnectTestServer : ServerBuilder() {
         messageFromClient = { frame -> send(frame) },
         disconnect = { reason -> disconnectReasons.add(reason) },
     )
+
+    // Fails with an Error, not an Exception, as a `TODO()` or a failed assertion would.
+    val broken = path.path("broken") bind WebSocketHandler(
+        storageSerializer = Unit.serializer(),
+        willConnect = { Unit },
+        messageFromClient = { throw NotImplementedError("not written yet") },
+        disconnect = { reason -> disconnectReasons.add(reason) },
+    )
 }
 
 /**
@@ -87,10 +95,10 @@ class SocketDisconnectTest {
     }
 
     /** Opens a socket and returns once the server has accepted it. */
-    private fun openSocket(): WebSocket {
+    private fun openSocket(path: String = "mirror"): WebSocket {
         val opened = CountDownLatch(1)
         val ws = client.newWebSocket(
-            Request.Builder().url("ws://127.0.0.1:$port/mirror").build(),
+            Request.Builder().url("ws://127.0.0.1:$port/$path").build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) = opened.countDown()
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = opened.countDown()
@@ -126,6 +134,25 @@ class SocketDisconnectTest {
             disconnectReasons.toList(),
             "a client-initiated close ran the handler's disconnect more than once",
         )
+    }
+
+    @Test
+    fun `a handler failing with an Error still disconnects`() {
+        startEngine()
+        val ws = openSocket("broken")
+
+        ws.send("anything")
+        val deadline = System.currentTimeMillis() + 5_000
+        while (disconnectReasons.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(25)
+
+        // Only an Exception used to be caught, so an Error ended the message loop without the
+        // disconnect that loop is there to raise, and the socket stayed registered for good.
+        assertEquals(1, disconnectReasons.size, "the handler's disconnect did not run exactly once")
+        assertTrue(
+            disconnectReasons.single().cause is NotImplementedError,
+            "disconnect was not given the handler's failure: ${disconnectReasons.single()}",
+        )
+        assertTrue(engine.pubSubSessions.isEmpty(), "the socket was left registered after its handler failed")
     }
 
     @Test

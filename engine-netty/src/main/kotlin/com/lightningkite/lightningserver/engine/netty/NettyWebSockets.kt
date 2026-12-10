@@ -689,10 +689,14 @@ internal class PubSubSession(
                     for (frame in socket.incoming) handler.messageFromClientAsRoot(connection, frame)
                 }
                 socket.endReason ?: WebSocketClose.NORMAL
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 currentCoroutineContext().ensureActive()
                 // Reported through the normal disconnect lifecycle rather than a bare close, so
-                // the handler's own cleanup still runs.
+                // the handler's own cleanup still runs. That goes for an Error as much as an
+                // Exception: this loop is the only thing that raises the disconnect outside
+                // shutdown, so a failure it let past would leave the socket registered, its
+                // subscriptions running, and nothing reading what the peer sends.
+                if (e !is Exception) logger.error(e) { "A WebSocket handler failed with an error; disconnecting" }
                 WebSocketClose.exceptional(e)
             }
             disconnect(reason)
