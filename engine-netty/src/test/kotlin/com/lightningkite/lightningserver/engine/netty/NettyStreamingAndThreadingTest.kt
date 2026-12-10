@@ -26,6 +26,7 @@ import kotlinx.io.writeString
 import kotlinx.serialization.builtins.serializer
 import okhttp3.OkHttpClient
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URI
@@ -557,6 +558,38 @@ class NettyStreamingAndThreadingTest {
     }
 
     @Test
+    fun `an upload nobody is reading still gets its response`() {
+        startEngine(maxBodySize = 1024)
+        Socket("127.0.0.1", port).use { socket ->
+            val out = socket.getOutputStream()
+            out.write("POST /closes-body HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n".toByteArray())
+            // Keeps sending, far past what the engine will throw away, for as long as it is let.
+            // Ends when the connection does: cut off by the engine, or closed below.
+            CompletableFuture.runAsync {
+                val chunk = ByteArray(8192)
+                val chunkHeader = "2000\r\n".toByteArray()
+                try {
+                    repeat(8192) {
+                        out.write(chunkHeader)
+                        out.write(chunk)
+                        out.write("\r\n".toByteArray())
+                    }
+                } catch (_: IOException) {
+                }
+            }
+            // The handler answers long after the limit is passed. The connection used to be closed
+            // at the limit, with the response still to come.
+            val response = try {
+                readUntil(socket) { it.endsWith("done") }
+            } catch (e: IOException) {
+                fail("the connection was cut before the handler's response was sent: $e")
+            }
+            assertTrue(response.startsWith("HTTP/1.1 200"), "expected the handler's response, got: $response")
+            assertTrue(response.endsWith("done"), response)
+        }
+    }
+
+    @Test
     fun `an upload nobody is reading is eventually cut off`() {
         startEngine(maxBodySize = 1024)
         Socket("127.0.0.1", port).use { socket ->
@@ -567,7 +600,8 @@ class NettyStreamingAndThreadingTest {
             var sent = 0L
             val limit = 64L * 1024 * 1024
             val refused = try {
-                // The handler is still asleep throughout, so only the engine can stop this.
+                // The engine stops taking this in while the handler is still asleep, and cuts it
+                // off once the handler has answered and as much again has gone unread.
                 while (sent < limit) {
                     out.write(chunkHeader)
                     out.write(chunk)

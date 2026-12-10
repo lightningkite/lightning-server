@@ -43,8 +43,8 @@ private val logger = NettyEngine.logger
 
 /**
  * However small the body limit, this much of a request body nobody is reading is still taken in and
- * thrown away before the connection is cut. Many clients send their whole upload before reading any
- * of the response, and cutting them off sooner can cost them the response itself.
+ * thrown away before the connection gives up on it. Many clients send their whole upload before
+ * reading any of the response, and cutting them off sooner can cost them the response itself.
  */
 private const val MIN_DISCARD_BYTES = 1024L * 1024
 
@@ -203,10 +203,18 @@ internal class HttpChannelHandler(
          * come of the request is read only to be thrown away.
          */
         var response: ChannelFuture? = null
+
+        /**
+         * How much of the body has been read only to be thrown away. Counted from the start of
+         * the request until the [response] is sent, and from nothing again after that.
+         */
         var discarded = 0L
     }
 
     private var current: Exchange? = null
+
+    /** How much of a body nobody is reading is taken in and thrown away; see [content]. */
+    private val discardLimit = maxOf(maxBody, MIN_DISCARD_BYTES)
 
     /**
      * This handler takes nothing more from the connection: a request has been refused and the
@@ -242,6 +250,9 @@ internal class HttpChannelHandler(
             exchange == null -> true
             exchange.requestDone -> false
             exchange.response != null -> true
+            // As much as will be thrown away has been, and the client is still owed its response.
+            // The rest waits in the socket until that is out (see content).
+            exchange.discarded > discardLimit -> false
             else -> exchange.body?.wantsMore() ?: true
         }
     }
@@ -352,11 +363,15 @@ internal class HttpChannelHandler(
                 // while it carries on. The socket is still read so a client that will not look
                 // at the response until its upload is done is not deadlocked, but only so far.
                 exchange.discarded += bytes.readableBytes()
-                if (exchange.discarded > maxOf(maxBody, MIN_DISCARD_BYTES)) {
+                if (exchange.discarded > discardLimit && exchange.response != null) {
                     // Not worth reading any further just to be polite about the close.
                     ctx.close()
                     return
                 }
+                // With the response still to come, going over the limit only stops the reading
+                // (see updateReading). Closing here would reset the connection and the client
+                // would never see the response; once that is out it gets the same allowance
+                // again to finish its upload and notice (see responseDone).
             }
         }
         if (msg is LastHttpContent) {
@@ -448,6 +463,9 @@ internal class HttpChannelHandler(
     private fun responseDone(ctx: ChannelHandlerContext, exchange: Exchange, lastWrite: ChannelFuture, reusable: Boolean) {
         if (current !== exchange) return
         exchange.response = lastWrite
+        // What was thrown away while the handler worked does not count against the client now
+        // that there is a response for it to read.
+        exchange.discarded = 0L
         when {
             // The client is still sending a body nobody will read. Closing now would reset the
             // connection under it and could cost it the response, so the rest is taken in (up to
@@ -475,8 +493,9 @@ internal class HttpChannelHandler(
     /**
      * A handler is running and is not waiting on the client, so the connection is quiet because
      * of the server, not the client. Nothing is read while a handler works on a request it has
-     * whole, or while its body's buffer is full, so a handler slower than the idle timeout would
-     * otherwise lose its connection. The handler's own timeout bounds this instead. The same goes
+     * whole, while its body's buffer is full, or once as much of a body it will not read as will
+     * be thrown away has been, so a handler slower than the idle timeout would otherwise lose its
+     * connection. The handler's own timeout bounds this instead. The same goes
      * for a WebSocket upgrade waiting on `willConnect` ([upgradePending]), though `willConnect` has
      * no timeout of its own.
      */
@@ -484,7 +503,7 @@ internal class HttpChannelHandler(
         if (upgradePending) return true
         val exchange = current ?: return false
         if (!exchange.handling) return false
-        return exchange.requestDone || exchange.body?.wantsMore() == false
+        return exchange.requestDone || exchange.body?.wantsMore() == false || exchange.discarded > discardLimit
     }
 
     override fun channelInactive(ctx: ChannelHandlerContext) {
