@@ -4,7 +4,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.dokka)
     id("signing")
-    alias(libs.plugins.vanniktechMavenPublish)
+    alias(libs.plugins.vanniktech.maven.publish)
     alias(libs.plugins.kover)  // by Claude - coverage reporting
 }
 

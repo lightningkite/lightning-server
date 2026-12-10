@@ -3,7 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     application
-    alias(libs.plugins.graalVmNative)
+    alias(libs.plugins.graalVm.native)
 }
 
 group = "com.lightningkite.lightningserver"

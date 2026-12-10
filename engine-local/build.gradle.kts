@@ -5,7 +5,7 @@ plugins {
     alias(libs.plugins.dokka)
     id("signing")
     `java-test-fixtures`
-    alias(libs.plugins.vanniktechMavenPublish)
+    alias(libs.plugins.vanniktech.maven.publish)
 }
 
 dependencies {
