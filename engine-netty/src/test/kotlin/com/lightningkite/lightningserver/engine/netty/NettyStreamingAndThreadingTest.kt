@@ -15,6 +15,7 @@ import com.lightningkite.lightningserver.settings.set
 import com.lightningkite.lightningserver.websockets.WebSocketFrame
 import com.lightningkite.lightningserver.websockets.WebSocketHandler
 import com.lightningkite.lightningserver.websockets.webSocketSettings
+import com.lightningkite.services.data.Data
 import com.lightningkite.services.data.DataSize.Companion.bytes
 import com.lightningkite.services.data.MediaType
 import com.lightningkite.services.data.TypedData
@@ -27,6 +28,7 @@ import kotlinx.serialization.builtins.serializer
 import okhttp3.OkHttpClient
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URI
@@ -54,6 +56,9 @@ private const val BIG_WRITE_BYTES = 1024 * 1024
 
 /** Written by the `rows` handler, one small write each. */
 private const val ROWS = 50_000
+
+/** The body of the `big` handler: far more than the socket buffers hold, sent as a single message. */
+private const val BIG_RESPONSE_BYTES = 16 * 1024 * 1024
 
 /** Counted down by the `count` handler when its first read of the body returns. */
 @Volatile
@@ -141,6 +146,11 @@ private object StreamingTestServer : ServerBuilder() {
         HttpResponse(TypedData.suspendingSink(MediaType.Text.Plain) { sink ->
             repeat(ROWS) { sink.write(Buffer().apply { writeString("row-$it\n") }) }
         })
+    }
+
+    // A body already in memory, so it goes out as one message however long the client takes over it.
+    val big = path.path("big").get bind HttpHandler<PathSpec0> {
+        HttpResponse(body = TypedData(Data.Bytes(ByteArray(BIG_RESPONSE_BYTES)), MediaType.Application.OctetStream))
     }
 
     // Answers with the address the engine took the request to have come from.
@@ -543,6 +553,57 @@ class NettyStreamingAndThreadingTest {
         val response = http.send(get("/slow"), BodyHandlers.ofString())
         assertEquals(200, response.statusCode())
         assertEquals("slow", response.body())
+    }
+
+    /**
+     * Asks for `/big` over a connection with a small receive buffer, so that the response has to
+     * wait for the client rather than sit in the kernel, and returns how much of it arrives.
+     * [beforeReading] runs once the request is sent; the response is then read a little at a time.
+     */
+    private fun readBigResponseSlowly(beforeReading: () -> Unit = {}): Long {
+        Socket().use { socket ->
+            socket.receiveBufferSize = 64 * 1024
+            socket.connect(InetSocketAddress("127.0.0.1", port))
+            socket.soTimeout = 5_000
+            socket.send("GET /big HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            beforeReading()
+            val input = socket.getInputStream()
+            val chunk = ByteArray(64 * 1024)
+            var total = 0L
+            try {
+                // The headers count too, so this stops a little short of the end of the body.
+                while (total < BIG_RESPONSE_BYTES) {
+                    val read = input.read(chunk)
+                    if (read < 0) break
+                    total += read
+                    Thread.sleep(5)
+                }
+            } catch (_: IOException) {
+                // Cut off, or nothing more came: what arrived is the answer either way.
+            }
+            return total
+        }
+    }
+
+    @Test
+    fun `a large response to a slow client outlasts the idle timeout`() {
+        // The body goes out as one write that takes many times the idle timeout, with nothing
+        // read meanwhile. No write finishing used to be taken for nothing happening at all.
+        startEngine(idleTimeout = 200.milliseconds)
+        val received = readBigResponseSlowly()
+        assertTrue(received >= BIG_RESPONSE_BYTES, "the response was cut off after $received bytes")
+    }
+
+    @Test
+    fun `a client that stops reading a response is still dropped`() {
+        startEngine(idleTimeout = 200.milliseconds)
+        // Long enough for the idle check to note how far the response has got and then, more than
+        // once, find it no further along.
+        val received = readBigResponseSlowly(beforeReading = { Thread.sleep(1_500) })
+        assertTrue(
+            received < BIG_RESPONSE_BYTES,
+            "the connection was kept although the client took none of the response for several idle timeouts",
+        )
     }
 
     @Test

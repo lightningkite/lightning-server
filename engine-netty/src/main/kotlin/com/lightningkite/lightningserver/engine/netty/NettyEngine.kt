@@ -269,8 +269,9 @@ public class NettyEngine(
                     // decompress to gigabytes before any size check sees it.
                     if (cfg.webSocketCompression) p.addLast(WebSocketServerCompressionHandler(maxMessage))
                     // 2.3: idle-connection timeout (Netty-only). Closes connections with no read/write
-                    // activity within reliability.idleTimeout. A WebSocket with pings enabled swaps this
-                    // for a ping-based liveness check when it upgrades.
+                    // activity within reliability.idleTimeout; a write still making progress counts as
+                    // activity, which the HTTP handler checks itself. A WebSocket with pings enabled
+                    // swaps this for a ping-based liveness check when it upgrades.
                     p.addLast(
                         IDLE_HANDLER,
                         IdleStateHandler(0, 0, cfg.reliability.idleTimeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)

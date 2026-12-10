@@ -396,11 +396,8 @@ internal class SocketChannelHandler(
      */
     private var pausedSinceDeadline = false
 
-    /**
-     * How much of the message at the front of the outbound buffer had been sent when writing was
-     * last found idle, or -1 if nothing was waiting to be sent then.
-     */
-    private var stalledAt = -1L
+    /** Whether what is queued for the peer, when writing is found idle, is getting anywhere. */
+    private val writes = WriteProgress()
 
     /** Frames waiting for room in [incoming]. Only touched on the event loop. */
     private var waiting = 0
@@ -558,7 +555,7 @@ internal class SocketChannelHandler(
         when {
             evt !is IdleStateEvent -> super.userEventTriggered(ctx, evt)
 
-            evt.state() == IdleState.WRITER_IDLE -> if (peerStoppedReading(evt)) {
+            evt.state() == IdleState.WRITER_IDLE -> if (writes.stalled(channel, evt)) {
                 logger.debug { "Closing a WebSocket whose peer has stopped reading" }
                 ctx.close()
             }
@@ -570,27 +567,16 @@ internal class SocketChannelHandler(
             // reading either is caught by the check above in the meantime.
             waiting > 0 -> {}
 
+            // Something is still on its way out, and no write has finished because one large
+            // message is taking longer than the idle timeout to send. Whether the peer is still
+            // taking it is the check above's to decide, by whether it has got any further.
+            writes.pending(channel) -> {}
+
             else -> {
                 logger.debug { "Closing an unresponsive WebSocket" }
                 ctx.close()
             }
         }
-    }
-
-    /**
-     * Whether what is queued for the peer has gone nowhere for a whole liveness window.
-     *
-     * Called each time a window passes with no write finishing. That alone is not enough: nothing
-     * may be queued, or one large message may be going out slowly. So the first such window since
-     * a write last finished only notes how far the message at the front has got, and a later one
-     * that finds it no further along is a peer that has stopped reading.
-     */
-    private fun peerStoppedReading(evt: IdleStateEvent): Boolean {
-        val outbound = channel.unsafe().outboundBuffer()
-        val progress = if (outbound == null || outbound.isEmpty) -1L else outbound.currentProgress()
-        val stalled = !evt.isFirst && progress >= 0 && progress == stalledAt
-        stalledAt = progress
-        return stalled
     }
 
     override fun channelInactive(ctx: ChannelHandlerContext) {

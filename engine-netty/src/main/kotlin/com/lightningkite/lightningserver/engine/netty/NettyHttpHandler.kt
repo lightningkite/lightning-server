@@ -77,6 +77,38 @@ internal fun logPipelineFailure(what: String, cause: Throwable) {
     else logger.warn(cause) { "$what: unexpected pipeline failure; closing the connection" }
 }
 
+/**
+ * Tells a write that is slow from one that is stuck, for a connection's idle check.
+ *
+ * An idle check fires when a whole timeout passes with no write finishing. That alone does not mean
+ * the peer has stopped reading: one large message may be going out to a slow peer and simply taking
+ * longer than the timeout. So the first such timeout since a write last finished only notes how far
+ * the message at the front of the outbound buffer has got, and a later one that finds it no further
+ * along is a peer that has stopped reading.
+ *
+ * One for each connection, used only on its event loop.
+ */
+internal class WriteProgress {
+    /** How far the message at the front had got at the last idle check, or -1 if nothing was waiting then. */
+    private var notedAt = -1L
+
+    /** Whether anything is waiting to be sent on [channel]. */
+    fun pending(channel: Channel): Boolean = channel.unsafe().outboundBuffer()?.isEmpty == false
+
+    /**
+     * Whether what is waiting to be sent on [channel] has got nowhere since the idle check before
+     * this one. Ask for every [evt] that reports no write finishing, so that each has the one
+     * before it to compare against.
+     */
+    fun stalled(channel: Channel, evt: IdleStateEvent): Boolean {
+        val outbound = channel.unsafe().outboundBuffer()
+        val progress = if (outbound == null || outbound.isEmpty) -1L else outbound.currentProgress()
+        val stalled = !evt.isFirst && progress >= 0 && progress == notedAt
+        notedAt = progress
+        return stalled
+    }
+}
+
 // region Request conversion
 
 /** The parts of an incoming request that HTTP requests and WebSocket upgrades read the same way. */
@@ -215,6 +247,9 @@ internal class HttpChannelHandler(
 
     /** How much of a body nobody is reading is taken in and thrown away; see [content]. */
     private val discardLimit = maxOf(maxBody, MIN_DISCARD_BYTES)
+
+    /** Whether a response still going out when the idle check fires is getting anywhere. */
+    private val writes = WriteProgress()
 
     /**
      * This handler takes nothing more from the connection: a request has been refused and the
@@ -484,7 +519,11 @@ internal class HttpChannelHandler(
 
     override fun userEventTriggered(ctx: ChannelHandlerContext, evt: Any) {
         if (evt is IdleStateEvent) {
-            if (!serverIsBusy()) ctx.close()
+            // Nothing was read and no write finished for a whole idle timeout. That is still not
+            // idle if a response, such as one sent whole to a slow client, is going out and getting
+            // somewhere. Asked every time, busy or not, so it always has the last check to compare.
+            val stalled = writes.stalled(ctx.channel(), evt)
+            if (!serverIsBusy() && (stalled || !writes.pending(ctx.channel()))) ctx.close()
         } else {
             super.userEventTriggered(ctx, evt)
         }
