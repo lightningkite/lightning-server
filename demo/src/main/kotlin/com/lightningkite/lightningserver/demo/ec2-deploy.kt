@@ -75,6 +75,7 @@ object TestEc2Scaling : TerraformAwsScalingEc2Builder<Server>(Server) {
 
     override val secretsSource: SecretSource =
         SecretsManagerSecretSource(profile = "lk", idPrefix = "ec2-scaling-demo", region = Region.US_WEST_2)
+//        EncryptedFileSecretSource(File("local/scalingsecrets.enc"))
 
     override fun Server.settings() {
 //        database.awsDocumentDb(
@@ -222,6 +223,7 @@ object TestEc2Single : TerraformAwsSingleEc2Builder<Server>(Server) {
 
     override val secretsSource: SecretSource =
         SecretsManagerSecretSource(profile = "lk", idPrefix = "ec2-demo", region = Region.US_WEST_2)
+//        EncryptedFileSecretSource("local/singlesecrets.enc")
 
     override fun Server.settings() {
 //        database.awsDocumentDb(

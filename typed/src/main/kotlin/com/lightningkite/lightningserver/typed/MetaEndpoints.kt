@@ -10,6 +10,7 @@ import com.lightningkite.lightningserver.http.*
 import com.lightningkite.lightningserver.http.HttpResponse
 import com.lightningkite.lightningserver.pathing.*
 import com.lightningkite.lightningserver.runtime.*
+import com.lightningkite.lightningserver.typed.apiclient.ApiClientConfig
 import com.lightningkite.lightningserver.typed.jsonschema.openApiDescription
 import com.lightningkite.lightningserver.typed.kschema.lightningServerKSchema
 import com.lightningkite.services.Service
@@ -32,9 +33,15 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 
+/**
+ * Endpoints for inspecting and trying out a server: health, docs, OpenAPI, an admin and more.
+ *
+ * @param apiClients the environments and login of the [docs]' API client exports.
+ */
 public class MetaEndpoints(
     private val packageName: String,
     private val cache: RuntimeDeferred<Cache>,
+    private val apiClients: ApiClientConfig = ApiClientConfig(),
 ) : ServerBuilder() {
 
     @Deprecated("MetaEndpoints never used the database.", ReplaceWith("MetaEndpoints(packageName, cache)"))
@@ -89,7 +96,7 @@ public class MetaEndpoints(
         )
     }
 
-    public val docs: ApiDocs = path.path("docs") include ApiDocs(packageName)
+    public val docs: ApiDocs = path.path("docs") include ApiDocs(packageName, apiClients)
 
     public val health: ApiHttpHandler<PathSpec0, HasId<*>?, Unit, ServerHealth> =
         path.path("health").get bind explicitApiHttpHandler(
@@ -271,6 +278,7 @@ public class MetaEndpoints(
                 status = HttpStatus.OK
             )
         }
+
     public val paths: HttpHandler<PathSpec0> =
         path.path("paths").get bind HttpHandler {
             val definition = contextOf<ServerRuntime>().server

@@ -142,7 +142,7 @@
                     "aws_s3_object.app_storage"
                 ],
                 "source_code_hash": "${data.archive_file.lambda.output_base64sha256}",
-                "runtime": "java17",
+                "runtime": "java17.al2023",
                 "s3_bucket": "${aws_s3_bucket.lambda_bucket.id}",
                 "timeout": 900,
                 "memory_size": 1024,
@@ -168,7 +168,7 @@
                 "publish": true,
                 "s3_key": "${aws_s3_object.app_storage.key}",
                 "layers": [
-                    "arn:aws:lambda:us-west-2:901920570463:layer:aws-otel-collector-amd64-ver-0-117-0:1"
+                    "arn:aws:lambda:us-west-2:184161586896:layer:opentelemetry-collector-amd64-0_24_0:1"
                 ]
             }
         },
@@ -192,7 +192,7 @@
         "local_file": {
             "lambda_collector_yaml": {
                 "filename": "${path.module}/build/collector.yaml",
-                "content": "receivers:\n  otlp:\n    protocols:\n      grpc:\n        endpoint: localhost:4317\n      http:\n        endpoint: localhost:4318\nexporters:\n  otlphttp:\n    endpoint: https://otlp-gateway-prod-us-west-0.grafana.net/otlp\n    headers:\n      Authorization: \"$${env:OTLP_HEADER_AUTHORIZATION}\"\nservice:\n  pipelines:\n    traces:\n      receivers: [otlp]\n      exporters: [otlphttp]\n    metrics:\n      receivers: [otlp]\n      exporters: [otlphttp]\n    logs:\n      receivers: [otlp]\n      exporters: [otlphttp]\n"
+                "content": "receivers:\n  otlp:\n    protocols:\n      grpc:\n        endpoint: localhost:4317\n      http:\n        endpoint: localhost:4318\nprocessors:\n  decouple:\nexporters:\n  otlphttp:\n    endpoint: https://otlp-gateway-prod-us-west-0.grafana.net/otlp\n    headers:\n      Authorization: \"$${env:OTLP_HEADER_AUTHORIZATION}\"\nservice:\n  pipelines:\n    traces:\n      receivers: [otlp]\n      processors: [decouple]\n      exporters: [otlphttp]\n    metrics:\n      receivers: [otlp]\n      processors: [decouple]\n      exporters: [otlphttp]\n    logs:\n      receivers: [otlp]\n      processors: [decouple]\n      exporters: [otlphttp]\n"
             },
             "lambda_package_marker": {
                 "filename": "${path.module}/build/.lambda-package",
@@ -234,7 +234,7 @@
                 "emergencyContact": "joseph@lightningkite.com"
             },
             "database": "mongodb+srv://LightningServerDemodatabase-main:${random_password.database.result}@${replace(mongodbatlas_advanced_cluster.database.connection_strings.standard_srv, \"mongodb+srv://\", \"\")}/default?retryWrites=true&w=majority&atlasSearch=true",
-            "emailInbound": "ses://",
+            "emailInbound": "ses://?topicArn=${aws_sns_topic.emailInbound.arn}",
             "sms": "console",
             "files": "s3://${aws_s3_bucket.files.bucket}.s3-${aws_s3_bucket.files.region}.amazonaws.com/?signedUrlDuration=1d",
             "logging": {

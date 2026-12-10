@@ -53,6 +53,16 @@ public abstract class TerraformAwsServerlessBuilder<S : ServerBuilder>(
 
     public val architecture: Architecture get() = Architecture.X86_64
 
+    public enum class JavaVersion(public val outputString: String) {
+        V_8("java8.al2023"),
+        V_11("java11.al2023"),
+        V_17("java17.al2023"),
+        V_21("java21"),
+        V_25("java25"),
+    }
+
+    public open val javaVersion: JavaVersion get() = JavaVersion.V_17
+
     public open val snapStart: Boolean get() = true
     public open val timeout: Duration get() = 30.seconds
     public open val memory: DataSize get() = 1.gibibytes
@@ -242,7 +252,7 @@ public abstract class TerraformAwsServerlessBuilder<S : ServerBuilder>(
             emit("cloud") {
                 "module.vpc" {
                     "source" - "terraform-aws-modules/vpc/aws"
-                    "version" - "6.6.0"
+                    "version" - "6.9.0"
 
                     "name" - projectPrefix
                     "cidr" - info.cidr
@@ -763,7 +773,7 @@ public abstract class TerraformAwsServerlessBuilder<S : ServerBuilder>(
                 "s3_bucket" - expression("aws_s3_bucket.lambda_bucket.id")
                 "s3_key" - expression("aws_s3_object.app_storage.key")
 
-                "runtime" - "java17"
+                "runtime" - javaVersion.outputString
                 "handler" - (handler.qualifiedName ?: throw IllegalArgumentException("AWS Handler must have a FQN"))
 
                 "memory_size" - memory.inWholeMebibytes

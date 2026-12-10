@@ -16,10 +16,6 @@
                     {
                         "role_name": "readWrite",
                         "database_name": "default"
-                    },
-                    {
-                        "role_name": "readAnyDatabase",
-                        "database_name": "admin"
                     }
                 ],
                 "username": "LightningServerDemodatabase-main"
