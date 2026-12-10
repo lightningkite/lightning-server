@@ -200,7 +200,7 @@ public class NettyEngine(
      *
      * **Thread configuration:**
      * - Boss group: 1 thread (handles accept operations)
-     * - Worker group: Configurable via [NettyRuntimeSettings.workerThreads] (handles I/O and request processing)
+     * - Worker group: Configurable via [NettyRuntimeSettings.workerThreads] (moves bytes only; handlers run on [scope])
      *
      * Note: This method blocks the calling thread.
      */

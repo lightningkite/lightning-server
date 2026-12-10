@@ -10,7 +10,7 @@ bodies, unbounded WebSocket buffering, and abrupt restarts.  AWS Lambda uses `Aw
 | Engine | Module | Start | WebSockets | Notes |
 |---|---|---|---|---|
 | `KtorEngine` | `engine-ktor` | `start(Netty)` | Yes | The default choice.  Ktor over Netty. |
-| `NettyEngine` | `engine-netty` | `start()` | Yes | Direct Netty; exposes TCP and aggregator tuning. |
+| `NettyEngine` | `engine-netty` | `start()` | Yes | Direct Netty; exposes TCP tuning. |
 | `JdkEngine` | `engine-jdk-server` | `start()` | No: upgrades get `501` | No HTTP library; the JDK's built-in `HttpServer`. |
 
 `KtorEngine` is shown in [Running](running.md).  The others start the same way:
