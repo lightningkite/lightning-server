@@ -32,10 +32,10 @@ plugins {
     alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.dokka) apply false
     alias(libs.plugins.kotlin.jvm) apply false
-    alias(libs.plugins.androidApp) apply false
-    alias(libs.plugins.androidKmpLibrary) apply false
-    alias(libs.plugins.graalVmNative) apply false
-    alias(libs.plugins.vanniktechMavenPublish) apply false
+    alias(libs.plugins.android.app) apply false
+    alias(libs.plugins.android.kmp.library) apply false
+    alias(libs.plugins.graalVm.native) apply false
+    alias(libs.plugins.vanniktech.maven.publish) apply false
     alias(libs.plugins.kover)
     alias(libs.plugins.detekt) apply false
     alias(libs.plugins.dependencyCheck)

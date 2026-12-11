@@ -22,7 +22,11 @@ import kotlinx.io.buffered
 import kotlinx.serialization.Serializable
 import java.net.InetSocketAddress
 import java.util.concurrent.*
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Clock
+
+/** The system property that tells the JDK's HTTP server to turn Nagle's algorithm off. */
+private const val NODELAY_PROPERTY = "sun.net.httpserver.nodelay"
 
 /**
  * Configuration settings for the JDK HTTP server engine.
@@ -121,6 +125,11 @@ public class JdkEngine(
         val reliability = cfg.reliability
         startSchedules(reliability.scheduleLockTtl)
         val maxBody = reliability.maxBodySize.bytes
+        // The JDK's server leaves Nagle's algorithm on unless this property says otherwise, and it
+        // only reads the property once, as its classes load. It writes a response's head and body
+        // separately, so with Nagle on the body waits for the client to acknowledge the head, which
+        // a client does about 40 ms later: every response on a kept-alive connection took that long.
+        if (System.getProperty(NODELAY_PROPERTY) == null) System.setProperty(NODELAY_PROPERTY, "true")
         val server = HttpServer.create(InetSocketAddress(cfg.host, cfg.port), 0)
         this.httpServer = server
 
@@ -135,12 +144,15 @@ public class JdkEngine(
                     exchange.respondPlain(HttpStatus.NotImplemented.code, "WebSockets are not supported by this server")
                     return@createContext
                 }
-                val (request, executionId) =
-                    exchange.requestToLightningServer(cfg.realIpHeader, cfg.requestIdHeader, this@JdkEngine, maxBody)
+                val bodyExceeded = AtomicBoolean(false)
+                val (request, executionId) = exchange.requestToLightningServer(
+                    cfg.realIpHeader, cfg.requestIdHeader, this@JdkEngine, maxBody, bodyExceeded
+                )
                 // Request timeout is enforced centrally in ServerRuntime.handle (per-handler HttpHandler.timeout).
                 runBlocking {
                     val result: HttpResponse = this@JdkEngine.handleRoot(request, executionId)
-                    exchange.write(result)
+                    // 2.5: a body that passed the cap mid-read is a 413, whatever the handler made of it.
+                    exchange.write(enforceBodyLimit(result, bodyExceeded.get()))
                 }
             } catch (e: BodyTooLargeException) {
                 // 2.5: streamed body exceeded the cap mid-read.
@@ -275,6 +287,7 @@ private fun HttpExchange.requestToLightningServer(
     requestIdHeader: String?,
     engine: JdkEngine,
     maxBody: Long,
+    bodyExceeded: AtomicBoolean,
 ): Pair<HttpRequest<PathSpec>, Execution.ID> {
     val method = this.requestMethod
     val uri = this.requestURI
@@ -296,16 +309,24 @@ private fun HttpExchange.requestToLightningServer(
     } ?: this.remoteAddress?.address?.hostAddress ?: ""
 
     val contentTypeHeader = headers.contentType
-    val contentLength = headers.contentLength ?: -1L
-    val body = if (this.requestBody != null) {
+    val contentLength = headers.contentLength
+    // The JDK server speaks HTTP/1.1 only, so the headers settle whether a body is coming. One that
+    // declares `Content-Length: 0` gets an empty body, and one with no framing at all a null one.
+    val hasBody = hasRequestBody(contentLength, this.requestHeaders["Transfer-Encoding"].orEmpty())
+    val body = if (hasBody && this.requestBody != null) {
         val src = this.requestBody
         TypedData.sink(
             contentTypeHeader ?: headers.contentType ?: MediaType.Application.OctetStream,
             contentLength
         ) { out ->
-            copyLimited(src, maxBody) { b, off, len -> out.write(b, off, len) }
+            try {
+                copyLimited(src, maxBody) { b, off, len -> out.write(b, off, len) }
+            } catch (e: BodyTooLargeException) {
+                bodyExceeded.set(true)
+                throw e
+            }
         }
-    } else null
+    } else if (contentLength == 0L) emptyRequestBody(contentTypeHeader) else null
 
     val adapted = HttpRequest(
         path = RawHttpEndpoint(uri.path ?: "/", HttpMethod(method)),

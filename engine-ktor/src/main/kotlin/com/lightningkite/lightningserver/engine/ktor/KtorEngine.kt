@@ -2,10 +2,9 @@
 
 package com.lightningkite.lightningserver.engine.ktor
 
-import com.lightningkite.lightningserver.plainText
 import com.lightningkite.lightningserver.definition.ServerDefinition
 import com.lightningkite.lightningserver.definition.ServerSetting
-import com.lightningkite.lightningserver.engine.local.BodyTooLargeException
+import com.lightningkite.lightningserver.engine.local.enforceBodyLimit
 import com.lightningkite.lightningserver.engine.local.EngineReliabilitySettings
 import com.lightningkite.lightningserver.engine.local.LocalEngine
 import com.lightningkite.lightningserver.engine.local.WsOversizePolicy
@@ -41,6 +40,7 @@ import kotlinx.io.buffered
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Configuration settings for the Ktor HTTP server engine.
@@ -141,64 +141,71 @@ public class KtorEngine(
                         call.respondText("Payload Too Large", status = HttpStatusCode.PayloadTooLarge)
                         return@handle
                     }
-                    val (request, executionId) = call.adaptHttpRequest(maxBody)
-                    // Request timeout is enforced centrally in ServerRuntime.handle (per-handler HttpHandler.timeout).
-                    val result: HttpResponse = try {
-                        this@KtorEngine.handleRoot(request, executionId)
-                    } catch (_: BodyTooLargeException) {
-                        // 2.5: streamed body exceeded the cap mid-read.
-                        HttpResponse.plainText("Payload Too Large", HttpStatus.PayloadTooLarge)
-                    }
+                    // A request the headers show to have no body gets a null one.
+                    // declaredLength lets the source reject a body that ends before its declared Content-Length (A1).
+                    val bodySource = call.requestBodyChannelOrNull(declaredLength)
+                        ?.let { KtorChannelSuspendingSource(it, maxBody, declaredLength) }
+                    // Everything from here is inside the try, so the finally's cancel runs whichever step throws.
+                    try {
+                        val (request, executionId) = call.adaptHttpRequest(bodySource)
+                        // Request timeout is enforced centrally in ServerRuntime.handle (per-handler HttpHandler.timeout).
+                        val handled: HttpResponse = this@KtorEngine.handleRoot(request, executionId)
+                        // 2.5: a body that passed the cap mid-read is a 413, whatever the handler made of it.
+                        val result = enforceBodyLimit(handled, bodySource?.exceeded == true)
 
-                    for (header in result.headers.normalizedEntries) {
-                        for (value in header.value) {
-                            call.response.header(header.key, value.toHttpString())
-                        }
-                    }
-                    val code = HttpStatusCode.fromValue(result.status.code)
-                    val type = result.body?.mediaType?.toString()?.let { ContentType.parse(it) }
-
-                    val body = result.body?.data
-                    if (body == null) {
-                        val contentType = call.response.headers[HttpHeaders.ContentType]
-                        val contentLength = call.response.headers[HttpHeaders.ContentLength]
-                        if (contentType != null && contentLength != null) {
-                            call.response.call.respondOutputStream(
-                                ContentType.parse(contentType),
-                                HttpStatusCode.NoContent,
-                                contentLength.toLong()
-                            ) { close() }
-                        } else
-                            call.respondText("", type, code) { }
-                    } else if (disableResponseStreaming(request))
-                        call.respondBytes(body.bytes(), type, code)
-                    else
-                        when (body) {
-                            is Data.Bytes -> call.respondBytes(body.data, type, code)
-                            is Data.Text -> call.respondText(body.data, type, code)
-                            is Data.Sink -> call.respondBytesWriter(contentType = type, status = code) {
-                                // emit is a blocking producer — run it on the IO pool (via Ktor's blocking asSink
-                                // bridge) so it streams to the channel without ever stalling the event-loop thread.
-                                val channel = this
-                                withContext(Dispatchers.IO) { channel.asSink().buffered().use { body.emit(it) } }
+                        for (header in result.headers.normalizedEntries) {
+                            for (value in header.value) {
+                                call.response.header(header.key, value.toHttpString())
                             }
+                        }
+                        val code = HttpStatusCode.fromValue(result.status.code)
+                        val type = result.body?.mediaType?.toString()?.let { ContentType.parse(it) }
 
-                            is Data.Source -> call.respondBytesWriter(contentType = type, status = code) {
-                                // Blocking streaming source: copy it to the channel on the IO pool (no full buffering).
-                                val channel = this
-                                withContext(Dispatchers.IO) {
-                                    channel.asSink().buffered().use { sink -> body.source.use { sink.transferFrom(it) } }
+                        val body = result.body?.data
+                        if (body == null) {
+                            val contentType = call.response.headers[HttpHeaders.ContentType]
+                            val contentLength = call.response.headers[HttpHeaders.ContentLength]
+                            if (contentType != null && contentLength != null) {
+                                call.response.call.respondOutputStream(
+                                    ContentType.parse(contentType),
+                                    HttpStatusCode.NoContent,
+                                    contentLength.toLong()
+                                ) { close() }
+                            } else
+                                call.respondText("", type, code) { }
+                        } else if (disableResponseStreaming(request))
+                            call.respondBytes(body.bytes(), type, code)
+                        else
+                            when (body) {
+                                is Data.Bytes -> call.respondBytes(body.data, type, code)
+                                is Data.Text -> call.respondText(body.data, type, code)
+                                is Data.Sink -> call.respondBytesWriter(contentType = type, status = code) {
+                                    // emit is a blocking producer — run it on the IO pool (via Ktor's blocking asSink
+                                    // bridge) so it streams to the channel without ever stalling the event-loop thread.
+                                    val channel = this
+                                    withContext(Dispatchers.IO) { channel.asSink().buffered().use { body.emit(it) } }
+                                }
+
+                                is Data.Source -> call.respondBytesWriter(contentType = type, status = code) {
+                                    // Blocking streaming source: copy it to the channel on the IO pool (no full buffering).
+                                    val channel = this
+                                    withContext(Dispatchers.IO) {
+                                        channel.asSink().buffered().use { sink -> body.source.use { sink.transferFrom(it) } }
+                                    }
+                                }
+
+                                is Data.SuspendingSource, is Data.SuspendingSink -> call.respondBytesWriter(contentType = type, status = code) {
+                                    // Fully cooperative: stream the body into the ByteWriteChannel via a SuspendingSink so
+                                    // response writes suspend for backpressure instead of blocking the event loop.
+                                    // use() is what turns a mid-body failure into a cancelled channel — without it the
+                                    // engine would frame a half-written body as a complete response.
+                                    KtorChannelSuspendingSink(this).use { body.writeSuspending(it) }
                                 }
                             }
-
-                            is Data.SuspendingSource, is Data.SuspendingSink -> call.respondBytesWriter(contentType = type, status = code) {
-                                // Fully cooperative: stream the body into the ByteWriteChannel via a SuspendingSink so
-                                // response writes suspend for backpressure instead of blocking the event loop.
-                                // use() is what turns a mid-body failure into a cancelled channel — without it the
-                                // engine would frame a half-written body as a complete response.
-                                KtorChannelSuspendingSink(this).use { body.writeSuspending(it) }
-                            }
-                        }
+                    } finally {
+                        // Only now is it safe to stop reading an over-limit body; see cancelRemaining().
+                        bodySource?.cancelRemaining()
+                    }
                 }
             }
             webSocket("{...}") {
@@ -315,11 +322,25 @@ public class KtorEngine(
 
                         currentCoroutineContext().ensureActive()
                     } finally {
+                        // Read before entering NonCancellable, which would hide it. A socket torn down
+                        // by cancellation can still leave the loop above without an exception: Ktor's
+                        // reader closes `incoming` normally, and receiving from a closed channel does
+                        // not check for cancellation.
+                        val cancelled = !currentCoroutineContext().isActive
+                        val failure = exception
                         withContext(NonCancellable) {
-                            socketHandler.disconnectAndCloseAsRoot(
-                                connection,
-                                reason = exception?.let(WebSocketClose::exceptional) ?: WebSocketClose.NORMAL
-                            )
+                            val reason = when {
+                                failure != null -> WebSocketClose.exceptional(failure)
+                                cancelled -> WebSocketClose.GOING_AWAY
+                                // Ktor records the close frame either side sent, or 1006 when the
+                                // connection went with none. It finishes recording just after
+                                // `incoming` ends, and may be held up sending its own close frame to a
+                                // peer that is not reading, so the wait is bounded.
+                                else -> withTimeoutOrNull(CLOSE_REASON_WAIT) { closeReason.await() }
+                                    ?.adapt()
+                                    ?: WebSocketClose.GOING_AWAY
+                            }
+                            socketHandler.disconnectAndCloseAsRoot(connection, reason = reason)
                         }
                     }
                 }
@@ -375,6 +396,8 @@ public class KtorEngine(
 
 }
 
+/** How long a socket's disconnect waits for Ktor to finish recording why it closed. */
+private val CLOSE_REASON_WAIT = 1.seconds
 
 /**
  * Helper class for type-safe retrieval of values with serializers.

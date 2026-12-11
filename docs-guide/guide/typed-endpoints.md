@@ -117,7 +117,9 @@ object TypedCatalogServer : ServerBuilder() {
 
 - **GET and HEAD** decode the input from the query string (`?text=lamp&limit=5`), so give every field a default or
   require it in the URL.  Other methods decode it from the body using its `Content-Type`.
-- **`Unit` input** means no body.  A nullable input type accepts a missing body as `null`.
+- **`Unit` input** means no body.  A nullable input type accepts a missing or empty body as `null`.  A non-nullable
+  one gets what an empty body of the request's `Content-Type` decodes to, such as every field at its default for an
+  empty form post, and a `400` when there is nothing to decode it to, as with JSON.
 - **`Unit` output** sends no body, with the `successCode` status.
 - **Path arguments** are read with `route.arg1`, `route.arg2`, `route.arg3` inside the lambda.  `request` is the raw
   `HttpRequest`, for headers and the like.

@@ -3,7 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.dokka)
     id("signing")
-    alias(libs.plugins.vanniktechMavenPublish)
+    alias(libs.plugins.vanniktech.maven.publish)
 }
 
 dependencies {

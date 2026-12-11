@@ -5,7 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.dokka)
     id("signing")
-    alias(libs.plugins.vanniktechMavenPublish)
+    alias(libs.plugins.vanniktech.maven.publish)
     alias(libs.plugins.kover)
 }
 
@@ -29,7 +29,7 @@ dependencies {
     // to Testcontainers so the tests need no Docker daemon; when the cluster cannot start they skip.
     // Coordinates are literal rather than catalog entries only to keep this change to one file.
     testImplementation(sa.database.postgres)
-    testImplementation("io.zonky.test:embedded-postgres:2.2.2")
+    testImplementation("io.zonky.test:embedded-postgres:2.2.3")
     // The default binaries cover linux/windows/darwin on amd64 only; these add the arm64 hosts.
     testRuntimeOnly("io.zonky.test.postgres:embedded-postgres-binaries-darwin-arm64v8:14.22.0")
     testRuntimeOnly("io.zonky.test.postgres:embedded-postgres-binaries-linux-arm64v8:14.22.0")

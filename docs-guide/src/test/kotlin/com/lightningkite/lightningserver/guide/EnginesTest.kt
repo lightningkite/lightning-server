@@ -44,16 +44,16 @@ class EnginesTest {
             {
                 "port": 8080,
                 "workerThreads": 8,
-                "maxAggregatedContentLength": 33554432,
                 "webSocketCompression": true,
                 "reliability": {
+                    "maxBodySize": 33554432,
                     "idleTimeout": "PT1M",
                     "shutdownDrainTimeout": "PT20S"
                 }
             }
             """
         )
-        assertEquals(32.mebibytes, parsed.maxAggregatedContentLength)
+        assertEquals(32.mebibytes, parsed.reliability.maxBodySize)
         assertEquals(1.minutes, parsed.reliability.idleTimeout)
     }
 
