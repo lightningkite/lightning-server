@@ -121,23 +121,27 @@ class UploadEarlyScanningTest {
     }
 
     /**
-     * The scanner must be handed the promoted copy, not the jail file. Scanning the jail file would
-     * leave the client free to swap the bytes afterwards through its still-live presigned upload URL.
+     * The scanner must be handed a staging copy, not the jail file: scanning the jail file would leave
+     * the client free to swap the bytes afterwards through its still-live presigned upload URL. The
+     * copy stays in the jail, because the ready location may be public and must never hold unscanned bytes.
      */
     @Test
-    fun scannerReceivesThePromotedCopy(): Unit = Server.testBlocking(settings = {
+    fun scannerReceivesAStagingCopyAndReadyStaysEmptyUntilItPasses(): Unit = Server.testBlocking(settings = {
         files set ExternalFileSystem.Settings("file://build/testfiles/${Uuid.random()}?serveUrl=http://localhost:8080/files")
         database set Database.Settings()
     }) {
         val prepare = uploadEarly.endpoint.test(null, Unit)
         val jailed = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.file
         jailed.put(TypedData.text("hello", MediaType.Text.Plain))
+        var readyDuringScan: List<ExternalFile>? = null
+        ScanControl.behavior = { readyDuringScan = files().root.then("uploaded").list() }
 
         uploadEarly.verify.test(null, prepare.token)
 
-        val scanned = ScanControl.scanned.single().path.toString()
-        assertTrue(scanned.contains("uploaded"), "Scanner should see the promoted copy, got: $scanned")
-        assertFalse(scanned.contains("upload-jail"), "Scanner must not see the client-writable jail file")
+        val scanned = ScanControl.scanned.single()
+        assertNotEquals(jailed, scanned, "Scanner must not see the client-writable jail file")
+        assertEquals(jailed.parent, scanned.parent, "The staging copy belongs in the jail")
+        assertEquals(emptyList(), readyDuringScan, "Nothing may reach ready before the scan passes")
     }
 
     /**
@@ -195,11 +199,12 @@ class UploadEarlyScanningTest {
     }
 
     /**
-     * Re-uploading to the still-live jail path and verifying again yields a separate file. A token
-     * already handed out keeps naming the bytes it was certified for.
+     * A client that lost verify's response retries it. That must hand back the file already promoted -
+     * which it may have stored - without copying or scanning again, even after a re-upload to the
+     * still-writable jail.
      */
     @Test
-    fun reVerifyingAfterReuploadLeavesTheFirstFileIntact(): Unit = Server.testBlocking(settings = {
+    fun reVerifyingReturnsTheSameFileEvenAfterAReupload(): Unit = Server.testBlocking(settings = {
         files set ExternalFileSystem.Settings("file://build/testfiles/${Uuid.random()}?serveUrl=http://localhost:8080/files")
         database set Database.Settings()
     }) {
@@ -208,33 +213,44 @@ class UploadEarlyScanningTest {
         jailed.put(TypedData.text("benign", MediaType.Text.Plain))
         val first = uploadEarly.tokens().parseOrNull(uploadEarly.verify.test(null, prepare.token).location)!!.file
 
-        jailed.put(TypedData.text("second", MediaType.Text.Plain))
+        ScanControl.behavior = { throw FileScanException("must not scan again") }
+        jailed.put(TypedData.text("malicious", MediaType.Text.Plain))
         val second = uploadEarly.tokens().parseOrNull(uploadEarly.verify.test(null, prepare.token).location)!!.file
 
-        assertNotEquals(first, second, "Each verify must promote to its own file")
-        assertEquals("benign", first.get()!!.text())
-        assertEquals("second", second.get()!!.text())
+        assertEquals(first, second)
+        assertEquals("benign", second.get()!!.text())
+        assertEquals(1, ScanControl.scanned.size)
+        assertEquals(1, files().root.then("uploaded").list().size, "A retry must not promote a second copy")
     }
 
-    /**
-     * The cleanup on a failed scan must only ever touch the file that just failed. A client must not be
-     * able to delete a file it had already had certified by re-uploading something infected.
-     */
+    /** A verify whose scan failed promoted nothing, so retrying it scans again. */
     @Test
-    fun aFailedRescanCannotDestroyAnAlreadyCertifiedFile(): Unit = Server.testBlocking(settings = {
+    fun aFailedVerifyCanBeRetried(): Unit = Server.testBlocking(settings = {
         files set ExternalFileSystem.Settings("file://build/testfiles/${Uuid.random()}?serveUrl=http://localhost:8080/files")
         database set Database.Settings()
     }) {
         val prepare = uploadEarly.endpoint.test(null, Unit)
         val jailed = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.file
         jailed.put(TypedData.text("benign", MediaType.Text.Plain))
-        val certified = uploadEarly.tokens().parseOrNull(uploadEarly.verify.test(null, prepare.token).location)!!.file
+        ScanControl.behavior = { throw java.io.IOException("scanner unavailable") }
+        assertFails { uploadEarly.verify.test(null, prepare.token) }
 
-        ScanControl.behavior = { throw FileScanException("infected") }
-        jailed.put(TypedData.text("malicious", MediaType.Text.Plain))
-        assertFailsWith<BadRequestException> { uploadEarly.verify.test(null, prepare.token) }
+        ScanControl.behavior = {}
+        val verified = uploadEarly.tokens().parseOrNull(uploadEarly.verify.test(null, prepare.token).location)!!.file
+        assertEquals("benign", verified.get()!!.text())
+    }
 
-        assertEquals("benign", certified.get()!!.text(), "The certified file must survive")
+    /** A scanned token must expire no later than the upload it came from, so it never outlives its file's cleanup row. */
+    @Test
+    fun theScannedTokenExpiresWithTheUpload(): Unit = Server.testBlocking(settings = {
+        files set ExternalFileSystem.Settings("file://build/testfiles/${Uuid.random()}?serveUrl=http://localhost:8080/files")
+        database set Database.Settings()
+    }) {
+        val prepare = uploadEarly.endpoint.test(null, Unit)
+        uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.file.put(TypedData.text("benign", MediaType.Text.Plain))
+        val verified = uploadEarly.verify.test(null, prepare.token)
+        fun useUntil(token: String) = token.substringAfter("useUntil=").substringBefore('&')
+        assertEquals(useUntil(prepare.token.raw), useUntil(verified.location))
     }
 
     /** Verifying an already-verified token is a no-op so a client can safely retry. */

@@ -7,7 +7,6 @@ import com.lightningkite.services.files.ExternalFile
 import com.lightningkite.services.files.ExternalFileSystem
 import kotlin.io.encoding.Base64
 import kotlin.time.Clock
-import kotlin.time.Duration
 import kotlin.time.Instant
 
 /**
@@ -64,9 +63,9 @@ public class UploadTokens(
     private val references = ExternalFile.Parser(fileSystems)
 
     /**
-     * Produces the signed string form of [token], valid for [expiration] from now.
+     * Produces the signed string form of [token], valid until [useUntil].
      */
-    public fun sign(token: UploadToken, expiration: Duration): String {
+    public fun sign(token: UploadToken, useUntil: Instant): String {
         val named = when (token) {
             is UploadToken.Unscanned -> listOf(token.file, token.promoteTo)
             is UploadToken.Scanned -> listOf(token.file)
@@ -80,7 +79,7 @@ public class UploadTokens(
             is UploadToken.Unscanned -> UploadToken.UNSCANNED_PREFIX to "promoteTo=${token.promoteTo}&"
             is UploadToken.Scanned -> UploadToken.SCANNED_PREFIX to ""
         }
-        val body = "$prefix${token.file}?${promoteTo}useUntil=${clock.now().plus(expiration).toEpochMilliseconds()}"
+        val body = "$prefix${token.file}?${promoteTo}useUntil=${useUntil.toEpochMilliseconds()}"
         return "$body&token=${Base64.UrlSafe.encode(signer.signBlocking(body.encodeToByteArray()))}"
     }
 

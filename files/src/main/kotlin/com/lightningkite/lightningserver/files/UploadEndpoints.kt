@@ -35,6 +35,27 @@ public fun <USER : HasId<*>?> UploadEndpoints(
 }
 
 /**
+ * Uses the jail and ready locations given to [basis]'s deprecated constructor.
+ *
+ * @throws IllegalArgumentException if [basis] was not built with the deprecated constructor, or [folder]
+ * is not a valid folder.
+ */
+@Deprecated("Pass jail and ready locations.", ReplaceWith("UploadEndpoints(basis, jail, ready, folder, auth)"))
+public fun <USER : HasId<*>?> UploadEndpoints(
+    basis: FileUploadBasis,
+    folder: String,
+    auth: AuthRequirement<USER>,
+): UploadEndpoints<USER> = UploadEndpoints(basis, basis.legacyJailOrThrow(), basis.legacyReadyOrThrow(), folder, auth)
+
+private fun FileUploadBasis.legacyJailOrThrow(): Runtime<ExternalFile> = requireNotNull(legacyJail) {
+    "This FileUploadBasis has no default upload locations; pass jail and ready to UploadEndpoints."
+}
+
+private fun FileUploadBasis.legacyReadyOrThrow(): Runtime<ExternalFile> = requireNotNull(legacyReady) {
+    "This FileUploadBasis has no default upload locations; pass jail and ready to UploadEndpoints."
+}
+
+/**
  * Upload endpoints that store files under the folder [folder] returns, for callers passing [auth].
  *
  * A client uploads into [jail], and verify promotes the scanned copy into [ready]; with no scanners
@@ -60,6 +81,19 @@ public class UploadEndpoints<USER : HasId<*>?>(
     public val auth: AuthRequirement<USER>,
     private val folder: suspend context(ServerRuntime) AuthAccess<USER>.() -> String,
 ) : ServerBuilder() {
+
+    /**
+     * Uses the jail and ready locations given to [basis]'s deprecated constructor.
+     *
+     * @throws IllegalArgumentException if [basis] was not built with the deprecated constructor.
+     */
+    @Deprecated("Pass jail and ready locations.", ReplaceWith("UploadEndpoints(basis, jail, ready, auth, folder)"))
+    public constructor(
+        basis: FileUploadBasis,
+        auth: AuthRequirement<USER>,
+        folder: suspend context(ServerRuntime) AuthAccess<USER>.() -> String,
+    ) : this(basis, basis.legacyJailOrThrow(), basis.legacyReadyOrThrow(), auth, folder)
+
     init {
         sdkSettings.clientInterface = ClientFileUploadEndpoints::class.info()
         sdkSettings.defaultInfo = SdkModule.Info(
@@ -83,6 +117,25 @@ public class UploadEndpoints<USER : HasId<*>?>(
             errorCases = listOf(),
             implementation = { _: Unit ->
                 basis.prepare(jail(), ready(), folder())
+            }
+        )
+
+    /**
+     * GET handler to prepare a single-use upload. Returns a [SingleUseUploadTarget]: how to upload the
+     * file once, and the [UnverifiedUploadToken] to pass to [verify].
+     */
+    @OptIn(Unsafe::class) // SAFETY: auth is required above and the folder comes from server code, not the client.
+    public val singleUseUpload: ApiHttpHandler<PathSpec0, USER, Unit, SingleUseUploadTarget> =
+        path.path("single-use").get bind ApiHttpHandler(
+            auth = auth,
+            summary = "Get Single-Use File Upload",
+            functionName = "getSingleUseUpload",
+            description = "Returns how to upload a file - a method, URL and headers, all to be used exactly as given - " +
+                "and a token that refers to that file. The upload works once. Send the token to verify, then use " +
+                "the result as a file in a later request. Both expire in ${basis.expiration}.",
+            errorCases = listOf(),
+            implementation = { _: Unit ->
+                basis.prepareSingleUse(jail(), ready(), folder())
             }
         )
 

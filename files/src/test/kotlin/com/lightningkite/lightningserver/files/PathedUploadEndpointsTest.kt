@@ -74,6 +74,14 @@ class PathedUploadEndpointsTest {
             folder = "stray",
             auth = noAuth,
         )
+        // The CMS shape: a private, signed jail feeding a public ready location.
+        val publicPhotos = path.path("public-photos").path("upload") include UploadEndpoints(
+            uploads,
+            jail = jail,
+            ready = Runtime { media().root.then("public") },
+            folder = "photos",
+            auth = noAuth,
+        )
 
         val echo = path.path("echo").post bind ApiHttpHandler(
             summary = "Echo File",
@@ -149,6 +157,30 @@ class PathedUploadEndpointsTest {
         val second = uploads.tokens().parseOrNull(dynamic.upload.test(null, Unit).token.raw)!!.file
         assertEquals(files().root.then("upload-jail", "dynamic", "first"), first.parent)
         assertEquals(files().root.then("upload-jail", "dynamic", "second"), second.parent)
+    }
+
+    /** The single-use flow end to end over HTTP: one upload lands, a second through the same request is refused. */
+    @Test
+    fun singleUseUploadCannotBeRepeated(): Unit = Server.testBlocking({
+        files set ExternalFileSystem.Settings("file://build/testfiles/${Uuid.random()}?serveUrl=http://localhost:8080/files")
+        media set ExternalFileSystem.Settings("file://build/testfiles/${Uuid.random()}?serveUrl=http://localhost:8080/media")
+        database set Database.Settings()
+    }) {
+        val target = avatars.singleUseUpload.test(null, Unit)
+        assertEquals("PUT", target.upload.method)
+        val url = target.upload.url
+        suspend fun put(text: String) = fileEndpoints.upload.test(
+            trailingWildcard = PathSegments.parse(url.substringBefore('?').substringAfter("/files/")),
+            queryParameters = QueryParameters.parse(url.substringAfter('?')),
+            body = TypedData.text(text, MediaType.Text.Plain),
+        )
+        assertEquals(204, put("first").status.code)
+        assertEquals(400, put("second").status.code)
+
+        val verified = avatars.verify.test(null, target.token)
+        val ser = uploads.serializer()
+        val resolved = Json { serializersModule = serializersModuleOf(ser) }.decodeFromJsonElement(ser, JsonPrimitive(verified.location))
+        assertEquals("first", resolved.externalFile.get()!!.text())
     }
 
     @Test
@@ -229,6 +261,40 @@ class PathedUploadEndpointsTest {
     }) {
         val failure = assertFailsWith<IllegalArgumentException> { strayUpload.upload.test(null, Unit) }
         assertTrue("missing from this basis" in failure.message!!, failure.message)
+    }
+
+    /** A signed jail may feed an unsigned, public ready location, and the result is served unsigned from it. */
+    @Test
+    fun scannedUploadsCanBePromotedToAnUnsignedPublicFileSystem(): Unit = Server.testBlocking(settings = {
+        files set ExternalFileSystem.Settings("file://build/testfiles/${Uuid.random()}?serveUrl=http://localhost:8080/files")
+        media set ExternalFileSystem.Settings("file://build/testfiles/${Uuid.random()}?serveUrl=http://localhost:8080/media&signedUrlDuration=forever")
+        database set Database.Settings()
+    }) {
+        val prepare = publicPhotos.upload.test(null, Unit)
+        uploads.tokens().parseOrNull(prepare.token.raw)!!.file.put(TypedData.text("photo", MediaType.Text.Plain))
+        val verified = publicPhotos.verify.test(null, prepare.token)
+
+        val ser = uploads.serializer()
+        val json = Json { serializersModule = serializersModuleOf(ser) }
+        val resolved = json.decodeFromJsonElement(ser, JsonPrimitive(verified.location))
+        assertEquals(media().root.then("public", "photos"), resolved.externalFile.parent)
+        val url = (json.encodeToJsonElement(ser, resolved) as JsonPrimitive).content
+        assertEquals(url.substringBefore('?'), url, "A public file is served without a signature")
+    }
+
+    /**
+     * An unsigned file system sharing a jail's storage (two settings on one bucket) would accept the jail
+     * file's URL, letting a client submit an unscanned upload as a usable file.
+     */
+    @Test
+    fun aJailReachableThroughAnUnsignedFileSystemIsRefused(): Unit = Server.testBlocking(settings = {
+        val shared = "build/testfiles/${Uuid.random()}"
+        files set ExternalFileSystem.Settings("file://$shared?serveUrl=http://localhost:8080/files")
+        media set ExternalFileSystem.Settings("file://$shared?serveUrl=http://localhost:8080/files&signedUrlDuration=forever")
+        database set Database.Settings()
+    }) {
+        val failure = assertFailsWith<IllegalArgumentException> { avatars.upload.test(null, Unit) }
+        assertTrue("Unsigned file system 'media'" in failure.message!!, failure.message)
     }
 
     @Test

@@ -71,6 +71,24 @@ public class GlobalUploadEndpoints(
         )
 
     /**
+     * GET handler to prepare a single-use upload. Returns a [SingleUseUploadTarget]: how to upload the
+     * file once, and the [UnverifiedUploadToken] to pass to [verify].
+     */
+    @OptIn(Unsafe::class) // SAFETY: authOptions is required above and the folder is the root.
+    public val singleUseUpload: ApiHttpHandler<PathSpec0, HasId<*>?, Unit, SingleUseUploadTarget> =
+        path.path("single-use").get bind ApiHttpHandler(
+            auth = authOptions,
+            summary = "Get Single-Use File Upload",
+            functionName = "getSingleUseUpload",
+            description = "Returns how to upload a file once - a method, URL and headers, all to be used exactly " +
+                "as given - and a token for a later request. Times out in $expiration.",
+            errorCases = listOf(),
+            implementation = { _: Unit ->
+                basis.prepareSingleUse(jail = files().root.then(jailFilePath), ready = files().root.then(filePath), folder = "")
+            }
+        )
+
+    /**
      * POST handler to verify a previously uploaded file, scanning it and promoting it to the ready
      * location. Returns a [ServerFile] to send in a later request.
      */

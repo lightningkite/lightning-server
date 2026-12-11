@@ -80,14 +80,24 @@ object FileServer : ServerBuilder() {
 
 A client sends a file in four steps:
 
-1. `GET /documents/upload` returns an `UploadTarget`: an `uploadUrl` and a `token` (sent as `futureCallToken`).
-2. PUT the bytes to `uploadUrl`.  The URL can only write that one file; it grants no read access.
+1. `GET /documents/upload/single-use` returns a `SingleUseUploadTarget`: an `upload` (`method`, `url`, `headers`)
+   and a `token`.
+2. Send the bytes with exactly that method, URL and every header; the backend may have signed them.  The upload
+   works once: a second one to the same file is refused, so nobody can replace the file after it is verified and
+   stored.  It can only write that one file and grants no read access.
 3. `POST /documents/upload/verify` with the token.  The server scans the file (if scanners are configured), moves it
-   to the ready folder, and returns a `ServerFile`.
+   to the ready folder, and returns a `ServerFile`.  Retrying verify returns the same file.
 4. Send that `ServerFile` wherever a request expects one, e.g. `SubmitDocument.file`.
 
-The generated Kotlin SDK exposes each `UploadEndpoints` as a `ClientFileUploadEndpoints` with `getFileUploadUrl()` and
-`verifyUpload(token)`.  Always call `verifyUpload`, even on servers without scanners, where it is a cheap no-op.
+The generated Kotlin SDK exposes each `UploadEndpoints` as a `ClientFileUploadEndpoints` with `getSingleUseUpload()`
+and `verifyUpload(token)`; KiteUI's `FileReference.toServerFile(api)` does all four steps.  Always call
+`verifyUpload`, even on servers without scanners, where it is a cheap no-op.
+
+`GET /documents/upload` (`getFileUploadUrl()`) is the older form, kept for existing clients: it returns an
+`UploadTarget` whose `uploadUrl` takes a plain PUT and can be reused until it expires, overwriting the file.
+
+Single-use uploads need backend support: the local file system, S3 (browsers need the bucket's CORS rules to allow
+the `If-None-Match` header) and Azure Blob (the file must go in one request, not staged blocks).
 
 When the request is decoded, the token is checked (signature, expiry, scanned) and claimed, so the cleanup task
 won't delete the file.  Uploads never claimed are deleted by `FileUploadBasis.cleanupSchedule` (daily) once their
@@ -190,8 +200,12 @@ With scanners configured:
 
 - `verify` is required.  A token for an unscanned upload is rejected when a request uses it.
 - A file the scanner rejects fails `verify` with 400 `file-scan-failed`.
-- A jail's file system must sign its URLs (`signedUrlDuration` not `forever`), or uploads fail: an unsigned backend
-  would let a client name the jail file directly.
+- A jail's file system must sign its URLs (`signedUrlDuration` not `forever`), and no unsigned file system may share
+  its storage, or uploads fail: either would let a client name a jail file directly.  Ready locations may be
+  unsigned, e.g. a public bucket for a public website.  A CDN host in front of a jail's storage can't be detected:
+  never configure one.
+- `verify` scans a copy inside the jail and copies it to `ready` only once it passes, so a public `ready` bucket
+  never holds unscanned bytes.
 - Turning scanning on is not retroactive: tokens issued before stay usable until they expire.
 
 ## Validating file type and size
