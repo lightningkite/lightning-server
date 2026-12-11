@@ -26,6 +26,7 @@ import io.netty.channel.kqueue.*
 import io.netty.channel.nio.NioIoHandler
 import io.netty.channel.socket.SocketChannel
 import io.netty.channel.socket.nio.NioServerSocketChannel
+import io.netty.handler.codec.http.HttpDecoderConfig
 import io.netty.handler.codec.http.HttpServerCodec
 import io.netty.handler.codec.http.websocketx.extensions.compression.WebSocketServerCompressionHandler
 import io.netty.handler.flow.FlowControlHandler
@@ -50,6 +51,13 @@ internal const val WS_HANDLER = "ws"
 
 /** Number of threads accepting connections. One is the norm: accepting is cheap. */
 private const val BOSS_THREADS = 1
+
+/**
+ * The largest piece of a request body the decoder hands over at once. Netty's default of 8 KiB
+ * cuts every read of an upload into several pieces, and each piece is a trip to the handler's
+ * thread. A read is at most 64 KiB, so with this limit it is passed on whole.
+ */
+private const val MAX_BODY_CHUNK_BYTES = 64 * 1024
 
 /**
  * How many event loop threads there are when the settings do not say. Netty's own default is two
@@ -280,7 +288,7 @@ public class NettyEngine(
                     p.addLast(
                         FlushConsolidationHandler(FlushConsolidationHandler.DEFAULT_EXPLICIT_FLUSH_AFTER_FLUSHES, true)
                     )
-                    p.addLast(HttpServerCodec())
+                    p.addLast(HttpServerCodec(HttpDecoderConfig().setMaxChunkSize(MAX_BODY_CHUNK_BYTES)))
                     // Bounds what one compressed frame may inflate to. Without it a small frame can
                     // decompress to gigabytes before any size check sees it.
                     if (cfg.webSocketCompression) p.addLast(WebSocketServerCompressionHandler(maxMessage))
