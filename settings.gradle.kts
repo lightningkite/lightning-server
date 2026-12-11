@@ -56,6 +56,7 @@ include(":fixtures")
 include(":secret-source-aws")
 
 include(":load-test")
+include(":engine-benchmark")
 
 include(":demo")
 
