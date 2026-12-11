@@ -96,7 +96,7 @@
                 "port": 443,
                 "certificate_arn": "${aws_acm_certificate_validation.this.certificate_arn}",
                 "load_balancer_arn": "${aws_lb.app.arn}",
-                "ssl_policy": "ELBSecurityPolicy-TLS13-1-2-2021-06",
+                "ssl_policy": "ELBSecurityPolicy-TLS13-1-2-PQ-2025-09",
                 "default_action": {
                     "target_group_arn": "${aws_lb_target_group.app.arn}",
                     "type": "forward"

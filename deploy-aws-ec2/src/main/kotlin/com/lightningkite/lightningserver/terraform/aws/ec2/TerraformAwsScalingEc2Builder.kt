@@ -34,7 +34,6 @@ import kotlinx.serialization.json.*
  *
  * @param S The ServerBuilder type being deployed
  */
-@Untested
 public abstract class TerraformAwsScalingEc2Builder<S : ServerBuilder>(
     builder: S,
 ) : TerraformAwsEc2BuilderBase<S>(builder) {

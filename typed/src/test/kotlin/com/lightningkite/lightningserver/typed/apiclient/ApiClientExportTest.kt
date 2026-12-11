@@ -137,7 +137,7 @@ class ApiClientExportTest {
         var summaries = listOf<String>()
         serverTest {
             summaries = execute {
-                contextOf<ServerRuntime>().server.sdk().processToModules().children.single()
+                contextOf<ServerRuntime>().server.sdk().processToModules().children.single { it.info.interfaceName == "CityApi" }
                     .functions.filterIsInstance<SDK.Function.Endpoint>().map { it.handler.summary }
             }
         }

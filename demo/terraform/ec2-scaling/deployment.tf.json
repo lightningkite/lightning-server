@@ -172,7 +172,7 @@
     },
     "locals": {
         "settings_raw": {
-            "cache": "redis://${aws_elasticache_replication_group.valkey.primary_endpoint_address}:${aws_elasticache_replication_group.valkey.port}/0",
+            "cache": "rediss://${aws_elasticache_replication_group.valkey.primary_endpoint_address}:${aws_elasticache_replication_group.valkey.port}/0",
             "cors": {
                 "limitToDomains": [
                     "*"
@@ -196,13 +196,13 @@
                 "port": 8080,
                 "realIpHeader": "X-Forwarded-For"
             },
-            "engine-cache": "redis://${aws_elasticache_replication_group.valkey.primary_endpoint_address}:${aws_elasticache_replication_group.valkey.port}/0",
+            "engine-cache": "rediss://${aws_elasticache_replication_group.valkey.primary_endpoint_address}:${aws_elasticache_replication_group.valkey.port}/0",
             "phoneCall": "test",
             "githubOauth": {
                 "id": "",
                 "secret": ""
             },
-            "engine-pubSub": "redis://${aws_elasticache_replication_group.valkey.primary_endpoint_address}:${aws_elasticache_replication_group.valkey.port}/0",
+            "engine-pubSub": "rediss://${aws_elasticache_replication_group.valkey.primary_endpoint_address}:${aws_elasticache_replication_group.valkey.port}/0",
             "nettyRunConfig": {
                 "host": "0.0.0.0",
                 "port": 8080,
@@ -288,7 +288,7 @@
             "smsInbound": "console",
             "email": "console",
             "notifications": "console",
-            "pubSub": "redis://${aws_elasticache_replication_group.valkey.primary_endpoint_address}:${aws_elasticache_replication_group.valkey.port}/0"
+            "pubSub": "rediss://${aws_elasticache_replication_group.valkey.primary_endpoint_address}:${aws_elasticache_replication_group.valkey.port}/0"
         },
         "servicesAccessPolicy": {
             "Version": "2012-10-17",

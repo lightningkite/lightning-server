@@ -41,6 +41,7 @@ import kotlinx.io.buffered
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Configuration settings for the Ktor HTTP server engine.
@@ -315,11 +316,25 @@ public class KtorEngine(
 
                         currentCoroutineContext().ensureActive()
                     } finally {
+                        // Read before entering NonCancellable, which would hide it. A socket torn down
+                        // by cancellation can still leave the loop above without an exception: Ktor's
+                        // reader closes `incoming` normally, and receiving from a closed channel does
+                        // not check for cancellation.
+                        val cancelled = !currentCoroutineContext().isActive
+                        val failure = exception
                         withContext(NonCancellable) {
-                            socketHandler.disconnectAndCloseAsRoot(
-                                connection,
-                                reason = exception?.let(WebSocketClose::exceptional) ?: WebSocketClose.NORMAL
-                            )
+                            val reason = when {
+                                failure != null -> WebSocketClose.exceptional(failure)
+                                cancelled -> WebSocketClose.GOING_AWAY
+                                // Ktor records the close frame either side sent, or 1006 when the
+                                // connection went with none. It finishes recording just after
+                                // `incoming` ends, and may be held up sending its own close frame to a
+                                // peer that is not reading, so the wait is bounded.
+                                else -> withTimeoutOrNull(CLOSE_REASON_WAIT) { closeReason.await() }
+                                    ?.adapt()
+                                    ?: WebSocketClose.GOING_AWAY
+                            }
+                            socketHandler.disconnectAndCloseAsRoot(connection, reason = reason)
                         }
                     }
                 }
@@ -375,6 +390,8 @@ public class KtorEngine(
 
 }
 
+/** How long a socket's disconnect waits for Ktor to finish recording why it closed. */
+private val CLOSE_REASON_WAIT = 1.seconds
 
 /**
  * Helper class for type-safe retrieval of values with serializers.

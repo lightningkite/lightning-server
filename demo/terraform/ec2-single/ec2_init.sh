@@ -110,12 +110,12 @@ upstream app {
 }
 
 acme_issuer letsencrypt {
-    uri https://acme-staging-v02.api.letsencrypt.org/directory;
+    uri https://acme-v02.api.letsencrypt.org/directory;
     state_path /var/cache/nginx/acme-letsencrypt;
     accept_terms_of_service;
 }
 
-# Drop requests for any other host name or a bare IP
+# Drop requests for any other host name or a bare IP. nginx allows only one default_server per port.
 server {
     listen 80 default_server;
     listen [::]:80 default_server;
@@ -214,7 +214,9 @@ Type=simple
 User=lightning-server
 Group=lightning-server
 WorkingDirectory=/var/lib/ec2-demo
-ExecStart=/opt/ec2-demo/server/bin/server serve
+Environment="SERVER_COMMAND=serve"
+EnvironmentFile=-/etc/lightning-server/command.env
+ExecStart=/opt/ec2-demo/server/bin/server $SERVER_COMMAND
 StateDirectory=ec2-demo
 StateDirectoryMode=0700
 CacheDirectory=ec2-demo
@@ -359,10 +361,6 @@ log "Verified settings decrypt"
 [ -f "$CONF_DIR/settings.enc.old" ] && rm "$CONF_DIR/settings.enc.old"
 [ -f "$CONF_DIR/settings.enc" ] && mv "$CONF_DIR/settings.enc" "$CONF_DIR/settings.enc.old"
 mv "$CONF_DIR/settings.enc.new" "$CONF_DIR/settings.enc"
-
-# Mount point for the unit's read-only settings bind mount. Created as the service user: it owns
-# this directory, so root must not follow anything that may have been placed here.
-[ -e "$STATE_DIR/settings.json" ] || sudo -u lightning-server touch "$STATE_DIR/settings.json"
 
 log "Restarting Lightning Server EC2 Demo"
 systemctl restart ec2-demo

@@ -111,6 +111,16 @@ internal fun ApplicationCall.adaptWebSocketConnectRequest(): WebSocketConnectReq
 
 internal fun WebSocketClose.adapt(): CloseReason = CloseReason(code = code.code, message = truncatedMessage)
 
+/**
+ * The [WebSocketClose] for a close Ktor recorded, or null for a code [WebSocketClose.Code] has no
+ * entry for. That includes 1006 ([CloseReason.Codes.CLOSED_ABNORMALLY]), which Ktor records when the
+ * connection ended with no close frame.
+ */
+internal fun CloseReason.adapt(): WebSocketClose? =
+    WebSocketClose.Code.entries.find { it.code == code }
+        ?.let { WebSocketClose(it, message.takeIf { m -> m.isNotEmpty() }) }
+
+
 // TODO: Implement MultiPart support - the code below is a partial implementation that needs completion
 
 //internal fun MultiPartData.adapt(myType: MediaType):Flow<TypedData> {
