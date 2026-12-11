@@ -1,7 +1,9 @@
 // by Claude
 package com.lightningkite.lightningserver.notifications
 
+import kotlinx.serialization.builtins.serializer
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
+import com.lightningkite.lightningserver.notifications.events.EventDefinition
 import com.lightningkite.lightningserver.notifications.events.event
 import com.lightningkite.lightningserver.notifications.subscriptions.NonCustomizableSubscriptions
 import com.lightningkite.lightningserver.notifications.subscriptions.subscribed
@@ -51,13 +53,14 @@ class DispatcherTest {
         )
 
         val handler = path include NotificationEndpoints(
+            String.serializer(),
             Server.userInfo,
             Dispatcher,
             NonCustomizableSubscriptions()
         )
 
         // Immediately sent event
-        val modelCreated = handler.event("Model Created", Server.modelInfo) { notif ->
+        val modelCreated = handler.event("Model Created", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
                 email = Frequency.immediately(),
                 sms = Frequency.immediately(),
@@ -72,7 +75,7 @@ class DispatcherTest {
         }
 
         // Delayed event (1 hour email delay)
-        val modelDelayed = handler.event("Model Delayed", Server.modelInfo) { notif ->
+        val modelDelayed = handler.event("Model Delayed", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
                 email = Frequency.delayed(1.hours),
                 sms = null,
@@ -87,7 +90,7 @@ class DispatcherTest {
         }
 
         // Email only event
-        val emailOnly = handler.event("Email Only", Server.modelInfo) { notif ->
+        val emailOnly = handler.event("Email Only", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
                 email = Frequency.immediately(),
                 sms = null,
@@ -102,7 +105,7 @@ class DispatcherTest {
         }
 
         // SMS only event
-        val smsOnly = handler.event("SMS Only", Server.modelInfo) { notif ->
+        val smsOnly = handler.event("SMS Only", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
                 email = null,
                 sms = Frequency.immediately(),
@@ -116,7 +119,7 @@ class DispatcherTest {
             }
         }
 
-        val inAppDelayed = handler.event("In-App Delayed", Server.modelInfo) { notif ->
+        val inAppDelayed = handler.event("In-App Delayed", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
                 email = null,
                 sms = null,

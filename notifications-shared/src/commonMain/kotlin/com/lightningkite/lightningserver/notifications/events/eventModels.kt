@@ -9,9 +9,9 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 /**
- * Represents a type of event that can occur in the system.
+ * The standard notification event type: a unique name with optional tags for categorization.
  *
- * Events are identified by a unique name and can have associated tags for categorization.
+ * Applications may use their own type instead, such as an enum; the system identifies an event type by its `toString()`.
  * Equality is based solely on the name - two EventTypes with the same name are considered equal
  * even if their tags differ.
  *
@@ -29,6 +29,7 @@ public data class EventType(
         override fun toString(): String = raw
     }
 
+    override fun toString(): String = name.raw
     override fun equals(other: Any?): Boolean = other is EventType && name == other.name
     override fun hashCode(): Int = name.hashCode() + 17
 }
@@ -37,18 +38,19 @@ public data class EventType(
  * Represents an untyped event occurrence in the system.
  *
  * This is the database-stored form of an event, where the subject ID is serialized to JSON.
- * Use [TypedEvent] in application code for type-safe event handling.
+ * Application code works with the server's typed `Event` instead.
  *
+ * @param E The event type: [EventType], or the application's own type such as an enum
  * @property _id Unique identifier for this event occurrence
  * @property timestamp When the event occurred
  * @property type The type of event that occurred
  * @property subject JSON-serialized ID of the subject entity this event relates to
  */
 @Queryable
-public data class EventData(
+public data class EventData<E>(
     override val _id: Uuid,
     val timestamp: Instant,
-    val type: EventType,
+    val type: E,
     val subject: IdJsonEncoded,
 ) : HasId<Uuid> {
     @Serializable

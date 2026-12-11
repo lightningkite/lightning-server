@@ -6,7 +6,8 @@ Server-side implementation for type-safe event handling in the notification syst
 
 ### Event.kt
 
-- **EventDefinition**: A type-safe event type, pairing an `EventType` with the model information for its subject
+- **EventDefinition**: A type-safe event definition, pairing an event type value of type `E` (`EventType`, or any
+  type such as an enum, identified by its `toString()`) with the model information for its subject
 - **Event**: A type-safe event occurrence carrying the full subject entity, not just its ID. Converts to an untyped
   `EventData` for storage
 
@@ -16,11 +17,12 @@ Server-side implementation for type-safe event handling in the notification syst
 - **EventLauncher**: Launches one event type, either through its task (`launcher(subject)`) or inline
   (`handleInline(subject)`)
 - **`EventHandler.event(name, info) { ... }`**: Defines an event type, registers it, and returns its `EventLauncher`. The
-  setup block is where content generators and subscribers are attached
+  setup block is where content generators and subscribers are attached. `event(value, info) { ... }` does the same
+  for an application-defined event type, such as an enum constant
 
 ### EventRegistry.kt
 
-- **EventRegistry**: The registry of every event definition on the server
+- **EventRegistry**: The event definitions one `EventHandler` handles. Each handler has its own `EventRegistry.Key`; `event(...)` registers into the declaring builder's extensions, and the built server holds the sealed, merged map
 
 ### EventEndpoints.kt
 

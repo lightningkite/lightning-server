@@ -1,35 +1,42 @@
 package com.lightningkite.lightningserver.notifications.events
 
-import com.lightningkite.lightningserver.definition.*
+import com.lightningkite.lightningserver.definition.MutableExtensions
 import com.lightningkite.lightningserver.definition.builder.*
 import com.lightningkite.services.data.toSealedMap
 
-public class EventRegistry private constructor(
-    private val registry: MapRegistry<EventType.Name, EventDefinition<*, *>>,
-) : Map<EventType.Name, EventDefinition<*, *>> by registry {
+/**
+ * The event definitions an [EventHandler] handles, keyed by their event type.
+ *
+ * Registering the same definition twice is allowed; registering a different definition for a taken type throws
+ * [DuplicateRegistrationException].
+ */
+public class EventRegistry<E> private constructor(
+    private val registry: MapRegistry<E, EventDefinition<E, *, *>>,
+) : Map<E, EventDefinition<E, *, *>> by registry {
     public constructor() : this(MapRegistry())
 
-    public fun register(definition: EventDefinition<*, *>) {
-        registry[definition.name]?.let { registered ->
+    public fun register(definition: EventDefinition<E, *, *>) {
+        registry[definition.type]?.let { registered ->
             if (registered != definition) throw DuplicateRegistrationException(
-                "EventType name ${registered.name} is not unique. EventTypes require unique names.",
+                "Event type ${registered.type} is already registered with a different definition.",
                 registered,
                 definition
             )
             return
         }
-        registry.register(definition.name, definition)
+        registry.register(definition.type, definition)
     }
 
-    private object Key : MutableExtensions.WritableKey<EventRegistry, Map<EventType.Name, EventDefinition<*, *>>> {
-        override fun default(): EventRegistry = EventRegistry()
-        override fun EventRegistry.include(other: Map<EventType.Name, EventDefinition<*, *>>) = registry.include(other)
-        override fun seal(data: Map<EventType.Name, EventDefinition<*, *>>): Map<EventType.Name, EventDefinition<*, *>> =
+    /**
+     * Identifies one [EventHandler]'s registry in server extensions.
+     */
+    public class Key<E> : MutableExtensions.WritableKey<EventRegistry<E>, Map<E, EventDefinition<E, *, *>>> {
+        override fun default(): EventRegistry<E> = EventRegistry()
+        override fun EventRegistry<E>.include(other: Map<E, EventDefinition<E, *, *>>) {
+            for (definition in other.values) register(definition)
+        }
+
+        override fun seal(data: Map<E, EventDefinition<E, *, *>>): Map<E, EventDefinition<E, *, *>> =
             data.toSealedMap()
-    }
-
-    public companion object {
-        public val ServerBuilder.eventsRegistry: EventRegistry by Key
-        public val ServerDefinition.events: Map<EventType.Name, EventDefinition<*, *>> by Key
     }
 }

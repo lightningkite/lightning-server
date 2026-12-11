@@ -7,9 +7,7 @@ import com.lightningkite.lightningserver.definition.builder.MapRegistry
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
 import com.lightningkite.lightningserver.notifications.*
 import com.lightningkite.lightningserver.notifications.events.*
-import com.lightningkite.lightningserver.notifications.events.EventRegistry.Companion.events
 import com.lightningkite.lightningserver.runtime.ServerRuntime
-import com.lightningkite.lightningserver.runtime.serverRuntime
 import com.lightningkite.lightningserver.typed.*
 import com.lightningkite.services.database.*
 import io.github.oshai.kotlinlogging.KLogger
@@ -89,7 +87,7 @@ public class FullyCustomizableSubscriptionsWithAuth<AUTH : HasId<*>?, USER : Has
             override suspend fun table(auth: AuthAccess<AUTH>): Table<NotificationEventSubscription<UID>> =
                 info.table(auth)
                     .interceptCreate { subscription ->
-                        val type = server.server.events[subscription._id.event]
+                        val type = defaultSubscriptions[subscription._id.event]?.eventType
                             ?: throw BadRequestException("EventType '${subscription._id.event}' not found.")
 
                         try {
@@ -127,7 +125,7 @@ public class FullyCustomizableSubscriptionsWithAuth<AUTH : HasId<*>?, USER : Has
      * @property subscription Function that generates the default subscription for a user (or null to skip)
      */
     public data class DefaultSubscription<USER : HasId<UID>, UID : Comparable<UID>, T : HasId<*>>(
-        val eventType: EventDefinition<T, *>,
+        val eventType: EventDefinition<*, T, *>,
         val behavior: DefaultSubscriptionUpdateBehavior = DefaultSubscriptionUpdateBehavior.UpdateReadPermissions,
         val subscription: suspend context(ServerRuntime) (USER) -> FullEventSubscription<T>?,
     )
@@ -166,6 +164,8 @@ public class FullyCustomizableSubscriptionsWithAuth<AUTH : HasId<*>?, USER : Has
 
     private val defaultSubscriptions = MapRegistry<EventType.Name, DefaultSubscription<USER, UID, *>>()
 
+    override val registeredEvents: Set<EventType.Name> get() = defaultSubscriptions.keys
+
     /**
      * Retrieves the default subscription generator for an event type.
      *
@@ -174,7 +174,7 @@ public class FullyCustomizableSubscriptionsWithAuth<AUTH : HasId<*>?, USER : Has
      */
     @Suppress("UNCHECKED_CAST")
     public fun <T : HasId<*>> getDefaultSubscription(
-        type: EventDefinition<T, *>,
+        type: EventDefinition<*, T, *>,
     ): (suspend context(ServerRuntime) (USER) -> FullEventSubscription<T>?)? =
         defaultSubscriptions[type.name]?.let { (it as DefaultSubscription<USER, UID, T>).subscription }
 
@@ -190,7 +190,7 @@ public class FullyCustomizableSubscriptionsWithAuth<AUTH : HasId<*>?, USER : Has
      * @param subscription Function that generates the subscription for a user
      */
     public fun <T : HasId<*>> setDefaultSubscription(
-        type: EventDefinition<T, *>,
+        type: EventDefinition<*, T, *>,
         behavior: DefaultSubscriptionUpdateBehavior = DefaultSubscriptionUpdateBehavior.UpdateReadPermissions,
         subscription: suspend context(ServerRuntime) (USER) -> FullEventSubscription<T>?,
     ) {
@@ -198,7 +198,7 @@ public class FullyCustomizableSubscriptionsWithAuth<AUTH : HasId<*>?, USER : Has
     }
 
     context(runtime: ServerRuntime)
-    override suspend fun <T : HasId<ID>, ID : Comparable<ID>> subscribed(event: Event<T, ID>): List<ScheduledSendMethods<UID>> =
+    override suspend fun <T : HasId<ID>, ID : Comparable<ID>> subscribed(event: Event<*, T, ID>): List<ScheduledSendMethods<UID>> =
         info
             .table()
             .find(self._id.event eq event.type.name)
@@ -350,18 +350,9 @@ public class FullyCustomizableSubscriptionsWithAuth<AUTH : HasId<*>?, USER : Has
         users.registerChangeListener { updateDefaultSubscriptions(it.changes, null) }
     }
 
-    init {
-        buildCheck { definition ->
-            val registry = definition.events
-            require(defaultSubscriptions.keys.containsAll(registry.keys)) {
-                val missing = registry.keys - defaultSubscriptions.keys
-                "Default subscriptions are missing for (${missing.size}) event definitions: $missing"
-            }
-        }
-    }
 
     context(_: ServerRuntime)
-    private suspend fun <T : HasId<*>, AUTH : HasId<*>?> EventDefinition<T, *>.readPermissions(
+    private suspend fun <T : HasId<*>, AUTH : HasId<*>?> EventDefinition<*, T, *>.readPermissions(
         auth: Authentication<AUTH & Any>?,
     ): Condition<T> =
         when (val result = info.auth.check(auth)) {
@@ -386,7 +377,7 @@ public class FullyCustomizableSubscriptionsWithAuth<AUTH : HasId<*>?, USER : Has
         }
 
     context(server: ServerRuntime)
-    private suspend fun <T : HasId<*>, AUTH : HasId<*>?> EventDefinition<T, *>.serializedReadPermissions(
+    private suspend fun <T : HasId<*>, AUTH : HasId<*>?> EventDefinition<*, T, *>.serializedReadPermissions(
         auth: Authentication<AUTH & Any>?,
     ): String =
         server.internalSerialization.json.encodeToString(
@@ -444,8 +435,8 @@ public data class FullEventSubscription<T>(
  * @param behavior How to handle updates when user permissions change
  * @param subscription Function that generates the subscription for a user (or null to skip)
  */
-context(handler: NotificationEndpoints<USER, UID, *, *, FullyCustomizableSubscriptions<USER, UID>>)
-public fun <USER : HasId<UID>, UID : Comparable<UID>, T : HasId<ID>, ID : Comparable<ID>> EventDefinition<T, ID>.defaultSubscription(
+context(handler: NotificationEndpoints<*, USER, UID, *, *, FullyCustomizableSubscriptions<USER, UID>>)
+public fun <USER : HasId<UID>, UID : Comparable<UID>, T : HasId<ID>, ID : Comparable<ID>> EventDefinition<*, T, ID>.defaultSubscription(
     behavior: DefaultSubscriptionUpdateBehavior = DefaultSubscriptionUpdateBehavior.UpdateReadPermissions,
     subscription: suspend context(ServerRuntime) (USER) -> FullEventSubscription<T>?,
 ) {

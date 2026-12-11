@@ -1,9 +1,11 @@
 // by Claude
 package com.lightningkite.lightningserver.notifications.subscriptions
 
+import kotlinx.serialization.builtins.serializer
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
 import com.lightningkite.lightningserver.notifications.*
 import com.lightningkite.lightningserver.notifications.events.*
+import com.lightningkite.lightningserver.notifications.events.event
 import com.lightningkite.lightningserver.runtime.test.execute
 import com.lightningkite.lightningserver.runtime.test.test
 import com.lightningkite.lightningserver.settings.setStatic
@@ -16,6 +18,7 @@ import com.lightningkite.services.email.TestEmailService
 import com.lightningkite.services.sms.SMS
 import com.lightningkite.services.sms.TestSMS
 import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.TimeZone
 import kotlin.test.*
 import kotlin.uuid.Uuid
 
@@ -52,13 +55,14 @@ class FrequencyCustomizableSubscriptionsTest {
         )
 
         val handler = path include NotificationEndpoints(
+            String.serializer(),
             Server.userInfo,
             Dispatcher,
             subs
         )
 
         // Event with immediate defaults
-        val modelCreated = handler.event("Model Created", Server.modelInfo) { notif ->
+        val modelCreated = handler.event("Model Created", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
                 defaultEmail = Frequency.immediately(),
                 defaultSms = Frequency.immediately(),
@@ -73,10 +77,10 @@ class FrequencyCustomizableSubscriptionsTest {
         }
 
         // Event with daily defaults
-        val modelDeleted = handler.event("Model Deleted", Server.modelInfo) { notif ->
+        val modelDeleted = handler.event("Model Deleted", Server.modelInfo) { notif: EventDefinition<String, TestModel, Uuid> ->
             notif.subscribed(
-                defaultEmail = Frequency.daily(9, 0, kotlinx.datetime.TimeZone.UTC),
-                defaultSms = Frequency.daily(9, 0, kotlinx.datetime.TimeZone.UTC),
+                defaultEmail = Frequency.daily(9, 0, TimeZone.UTC),
+                defaultSms = Frequency.daily(9, 0, TimeZone.UTC),
                 defaultPush = Frequency.immediately(),
                 defaultInApp = Frequency.immediately()
             ) { event ->
