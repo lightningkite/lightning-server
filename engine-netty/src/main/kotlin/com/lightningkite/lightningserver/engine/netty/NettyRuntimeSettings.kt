@@ -20,7 +20,8 @@ import kotlinx.serialization.Serializable
  *   reverse proxy, adopted as the authoritative request ID. Leave null (the default) to always
  *   generate one; a client-supplied ID is never trusted. The proxy must stamp version 7 UUIDs
  *   (Envoy's built-in X-Request-ID is version 4); see [requestIdentity].
- * @property workerThreads Number of I/O event-loop threads. If null or 0, Netty chooses automatically (typically 2x CPU cores). Handlers do not run on these threads
+ * @property workerThreads Number of I/O event-loop threads. If null or 0, half the processors plus one.
+ *   Handlers do not run on these threads, so they need fewer than Netty's own default of two for each processor
  * @property webSocketCompression Whether to enable WebSocket per-message deflate compression (defaults to false)
  * @property backlog The maximum number of pending connections in the accept queue (`SO_BACKLOG`; defaults to 4096)
  * @property recvBufBytes Optional TCP receive buffer size. If null, uses system default

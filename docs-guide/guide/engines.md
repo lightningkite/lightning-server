@@ -111,7 +111,7 @@ longer than the TTL can start again on another instance, so keep ticks shorter o
 
 | Field | Default | Meaning |
 |---|---|---|
-| `workerThreads` | `null` (Netty chooses, about CPUs × 2) | Event-loop threads |
+| `workerThreads` | `null` (half the CPUs, plus one) | Event-loop threads |
 | `webSocketCompression` | `false` | Per-message deflate |
 | `backlog` | `4096` | TCP accept queue (`SO_BACKLOG`) |
 | `recvBufBytes` / `sendBufBytes` | `null` (OS default) | `SO_RCVBUF` / `SO_SNDBUF` |

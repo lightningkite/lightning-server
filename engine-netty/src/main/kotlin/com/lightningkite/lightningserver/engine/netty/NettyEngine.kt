@@ -52,6 +52,14 @@ internal const val WS_HANDLER = "ws"
 private const val BOSS_THREADS = 1
 
 /**
+ * How many event loop threads there are when the settings do not say. Netty's own default is two
+ * for each processor, which suits handlers that run on the event loops. Here they only move
+ * bytes, and the handlers, on `Dispatchers.Default`, need the processors more: measured with
+ * `engine-benchmark`, two for each processor cost 1 MiB downloads a third of their throughput.
+ */
+private fun defaultWorkerThreads(): Int = java.lang.Runtime.getRuntime().availableProcessors() / 2 + 1
+
+/**
  * How long shutdown waits for connections to finish closing even when its drain window is spent,
  * so the disconnects that closing raises are queued before shutdown moves on.
  */
@@ -216,7 +224,7 @@ public class NettyEngine(
             else -> Triple("nio", NioIoHandler.newFactory(), NioServerSocketChannel::class.java)
         }
         bossGroup = MultiThreadIoEventLoopGroup(BOSS_THREADS, ioHandlerFactory)
-        workerGroup = MultiThreadIoEventLoopGroup(cfg.workerThreads ?: 0, ioHandlerFactory)
+        workerGroup = MultiThreadIoEventLoopGroup(cfg.workerThreads?.takeIf { it > 0 } ?: defaultWorkerThreads(), ioHandlerFactory)
         started = true
 
         val ch = try {

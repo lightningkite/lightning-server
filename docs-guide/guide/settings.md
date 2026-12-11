@@ -283,7 +283,7 @@ serverless; useful for testing that path locally.  The JDK engine has no WebSock
 | `requestIdHeader` | `null` | Header carrying a request ID from a trusted proxy (must be a UUIDv7); `null` always generates one. |
 | `reliability` | see below | Limits and timeouts. |
 
-`nettyRunConfig` adds: `workerThreads` (`null` for Netty's default), `webSocketCompression` (`false`), `backlog`
+`nettyRunConfig` adds: `workerThreads` (`null` for half the CPUs plus one), `webSocketCompression` (`false`), `backlog`
 (`4096`), and `recvBufBytes` and `sendBufBytes` (`null` for the OS default).
 
 `reliability`:
