@@ -25,6 +25,9 @@ import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Clock
 
+/** The system property that tells the JDK's HTTP server to turn Nagle's algorithm off. */
+private const val NODELAY_PROPERTY = "sun.net.httpserver.nodelay"
+
 /**
  * Configuration settings for the JDK HTTP server engine.
  *
@@ -122,6 +125,11 @@ public class JdkEngine(
         val reliability = cfg.reliability
         startSchedules(reliability.scheduleLockTtl)
         val maxBody = reliability.maxBodySize.bytes
+        // The JDK's server leaves Nagle's algorithm on unless this property says otherwise, and it
+        // only reads the property once, as its classes load. It writes a response's head and body
+        // separately, so with Nagle on the body waits for the client to acknowledge the head, which
+        // a client does about 40 ms later: every response on a kept-alive connection took that long.
+        if (System.getProperty(NODELAY_PROPERTY) == null) System.setProperty(NODELAY_PROPERTY, "true")
         val server = HttpServer.create(InetSocketAddress(cfg.host, cfg.port), 0)
         this.httpServer = server
 
