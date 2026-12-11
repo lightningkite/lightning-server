@@ -144,6 +144,36 @@ class UploadEarlyScanningTest {
         assertEquals(emptyList(), readyDuringScan, "Nothing may reach ready before the scan passes")
     }
 
+    /** A single-use upload can't change once it appears, so it is scanned where it lies, with no staging copy. */
+    @Test
+    fun aSingleUseUploadIsScannedInPlace(): Unit = Server.testBlocking(settings = {
+        files set ExternalFileSystem.Settings("file://build/testfiles/${Uuid.random()}?serveUrl=http://localhost:8080/files")
+        database set Database.Settings()
+    }) {
+        val target = uploadEarly.singleUseUpload.test(null, Unit)
+        val jailed = assertIs<UploadToken.Unscanned>(uploadEarly.tokens().parseOrNull(target.token.raw)).file
+        (files() as KotlinxIoExternalFileSystem).acceptUpload(target.upload.url, TypedData.text("hello", MediaType.Text.Plain))
+        var readyDuringScan: List<ExternalFile>? = null
+        ScanControl.behavior = { readyDuringScan = files().root.then("uploaded").list() }
+
+        val verified = uploadEarly.verify.test(null, target.token)
+
+        assertEquals(jailed, ScanControl.scanned.single())
+        assertEquals(listOf(jailed), jailed.parent!!.list(), "No staging copy")
+        assertEquals(emptyList(), readyDuringScan, "Nothing may reach ready before the scan passes")
+        assertEquals("hello", decode(uploadEarly.serializer(), verified.location).externalFile.get()!!.text())
+    }
+
+    @Test
+    fun verifyingBeforeUploadingIsRefused(): Unit = Server.testBlocking(settings = {
+        files set ExternalFileSystem.Settings("file://build/testfiles/${Uuid.random()}?serveUrl=http://localhost:8080/files")
+        database set Database.Settings()
+    }) {
+        val target = uploadEarly.singleUseUpload.test(null, Unit)
+        assertFailsWith<BadRequestException> { uploadEarly.verify.test(null, target.token) }
+        assertEquals(emptyList(), ScanControl.scanned)
+    }
+
     /**
      * Regression for the scan/promote race.
      *

@@ -170,7 +170,7 @@ public class FileUploadBasis(
     @Unsafe("The caller must authorize the request, and every argument must be chosen by the server")
     context(_: ServerRuntime)
     public suspend fun prepare(jail: ExternalFile, ready: ExternalFile, folder: String): UploadTarget {
-        val (target, token) = prepareFile(jail, ready, folder)
+        val (target, token) = prepareFile(jail, ready, folder, singleUse = false)
         val uploadUrl = target.uploadUrl(expiration)
         requireNoUnsignedFileSystemReaches(target, uploadUrl)
         return UploadTarget(uploadUrl = uploadUrl, token = token)
@@ -195,15 +195,23 @@ public class FileUploadBasis(
     @Unsafe("The caller must authorize the request, and every argument must be chosen by the server")
     context(_: ServerRuntime)
     public suspend fun prepareSingleUse(jail: ExternalFile, ready: ExternalFile, folder: String): SingleUseUploadTarget {
-        val (target, token) = prepareFile(jail, ready, folder)
+        val (target, token) = prepareFile(jail, ready, folder, singleUse = true)
         val upload = target.uploadRequest(expiration)
         requireNoUnsignedFileSystemReaches(target, upload.url)
         return SingleUseUploadTarget(upload = upload, token = token)
     }
 
-    /** Chooses, records and signs the file a client will upload; everything but the upload itself. */
+    /**
+     * Chooses, records and signs the file a client will upload; everything but the upload itself.
+     * [singleUse] says which kind of upload the caller will issue, which verify must know.
+     */
     context(_: ServerRuntime)
-    private suspend fun prepareFile(jail: ExternalFile, ready: ExternalFile, folder: String): Pair<ExternalFile, UnverifiedUploadToken> {
+    private suspend fun prepareFile(
+        jail: ExternalFile,
+        ready: ExternalFile,
+        folder: String,
+        singleUse: Boolean,
+    ): Pair<ExternalFile, UnverifiedUploadToken> {
         requireValidRelativeFolderPath(folder)
         val systems = fileSystems()
         // By instance, not name: a same-named instance with other settings (signing off, say) would pass
@@ -226,7 +234,7 @@ public class FileUploadBasis(
         val expires = now().plus(expiration)
         uploadForNextRequestTable().insertOne(UploadForNextRequest(expires = expires, file = target.serverFile))
         val token = if (nothingToScan) UploadToken.Scanned(target)
-        else UploadToken.Unscanned(target, promoteTo = ready.then(folder))
+        else UploadToken.Unscanned(target, promoteTo = ready.then(folder), singleUse = singleUse)
         return target to UnverifiedUploadToken(tokens().sign(token, expires))
     }
 
@@ -290,20 +298,23 @@ public class FileUploadBasis(
             UploadForNextRequest(expires = now().plus(expiration), file = file.serverFile)
         )
 
-        // Scan a staging copy beside the jail file, never the jail file itself: the client can
-        // still write that through its upload URL, and could swap the bytes after the scan.
-        // No upload URL is ever issued for the staging name, so its bytes are frozen once
-        // copied - this relies on upload URLs being scoped to a single file.
-        // Staging stays in the jail rather than the ready location, so unscanned bytes are never
-        // hosted from ready, which may be public.
-        val staging = parsed.file.withAlteredName { newName() }
-        track(staging)
-        parsed.file.copyTo(staging)
+        if (parsed.file.head() == null) throw BadRequestException("Nothing has been uploaded for this token yet.")
+
+        // The scan must cover bytes no client can change afterwards, since those are what get promoted.
+        // A single-use upload can't change once it appears (ExternalFileSystem.uploadRequest's contract),
+        // so it is scanned where it lies. A reusable upload URL leaves the jail file writable, so a
+        // staging copy beside it is scanned instead: no URL is ever issued for that name, which relies on
+        // upload URLs being scoped to a single file. Either way the scanned file is in the jail, never in
+        // ready, which may be public.
+        val scanned = if (parsed.singleUse) parsed.file else parsed.file.withAlteredName { newName() }.also { staging ->
+            track(staging)
+            parsed.file.copyTo(staging)
+        }
         try {
-            fileScanner().scan(staging)
+            fileScanner().scan(scanned)
         } catch (e: FileScanException) {
-            // A scanner rejecting the file is the client's fault, not ours. The staging copy is
-            // left for the cleanup task, like the jail file.
+            // A scanner rejecting the file is the client's fault, not ours. What was scanned is left
+            // for the cleanup task.
             throw BadRequestException(
                 detail = fileScanFailedError.detail,
                 message = e.message ?: fileScanFailedError.message,
@@ -314,7 +325,7 @@ public class FileUploadBasis(
         // A fresh server-chosen name, so nothing the client can write ever aliases a certified file.
         val safe = parsed.promoteTo.then(newName())
         track(safe)
-        staging.copyTo(safe)
+        scanned.copyTo(safe)
         // Two verifies racing can both get here; each returns its own valid file, and the last
         // one recorded is what later retries get.
         table.updateOne(

@@ -24,8 +24,15 @@ public sealed interface UploadToken {
      *
      * [promoteTo] is the folder verify moves the scanned copy into. It rides in the signed token so
      * that the destination is the one chosen when the upload was prepared, whichever endpoint verifies it.
+     *
+     * [singleUse] records that the client was given an [ExternalFileSystem.uploadRequest] rather than a
+     * reusable upload URL, so the file cannot change once it appears and verify may scan it where it lies.
      */
-    public data class Unscanned(override val file: ExternalFile, val promoteTo: ExternalFile) : UploadToken
+    public data class Unscanned(
+        override val file: ExternalFile,
+        val promoteTo: ExternalFile,
+        val singleUse: Boolean,
+    ) : UploadToken
 
     /**
      * Names a file in a ready location, which passed scanning.
@@ -44,7 +51,7 @@ public sealed interface UploadToken {
 /**
  * Mints and checks the tokens a [FileUploadBasis] hands to clients.
  *
- * A token is `<prefix><file>?[promoteTo=<folder>&]useUntil=<epoch millis>&token=<signature>`, with files
+ * A token is `<prefix><file>?[promoteTo=<folder>&][singleUse=true&]useUntil=<epoch millis>&token=<signature>`, with files
  * in their canonical `sf://` form so one set of tokens covers every file system in [fileSystems]. It is
  * signed with a key derived from the server's secret basis. Clients treat it as opaque; the signature is
  * what stops one from naming a file it was not given, or from promoting its own upload to
@@ -75,11 +82,12 @@ public class UploadTokens(
         for (file in named) require('?' !in file.toString() && '&' !in file.toString()) {
             "An upload token cannot name a file containing query syntax; got '$file'."
         }
-        val (prefix, promoteTo) = when (token) {
-            is UploadToken.Unscanned -> UploadToken.UNSCANNED_PREFIX to "promoteTo=${token.promoteTo}&"
+        val (prefix, unscannedParams) = when (token) {
+            is UploadToken.Unscanned -> UploadToken.UNSCANNED_PREFIX to
+                "promoteTo=${token.promoteTo}&" + (if (token.singleUse) "singleUse=true&" else "")
             is UploadToken.Scanned -> UploadToken.SCANNED_PREFIX to ""
         }
-        val body = "$prefix${token.file}?${promoteTo}useUntil=${useUntil.toEpochMilliseconds()}"
+        val body = "$prefix${token.file}?${unscannedParams}useUntil=${useUntil.toEpochMilliseconds()}"
         return "$body&token=${Base64.UrlSafe.encode(signer.signBlocking(body.encodeToByteArray()))}"
     }
 
@@ -124,6 +132,7 @@ public class UploadTokens(
             UploadToken.Unscanned(
                 file = references.parse(path.removePrefix(UploadToken.UNSCANNED_PREFIX)),
                 promoteTo = references.parse(promoteTo),
+                singleUse = params["singleUse"] == "true",
             )
         }
     }

@@ -34,8 +34,23 @@ class UploadTokensTest {
 
     @Test
     fun unscannedRoundTrips() {
-        val signed = tokens.sign(UploadToken.Unscanned(jailed, readyFolder), Clock.System.now() + 1.minutes)
-        assertEquals(UploadToken.Unscanned(jailed, readyFolder), tokens.parseOrNull(signed))
+        for (singleUse in listOf(false, true)) {
+            val token = UploadToken.Unscanned(jailed, readyFolder, singleUse)
+            assertEquals(token, tokens.parseOrNull(tokens.sign(token, Clock.System.now() + 1.minutes)))
+        }
+    }
+
+    /**
+     * A single-use upload is scanned where it lies, skipping the staging copy. Claiming that for an upload
+     * made through a reusable URL would let the client swap the bytes after the scan, so the flag must be
+     * inside the signature.
+     */
+    @Test
+    fun addingSingleUseIsRejected() {
+        val signed = tokens.sign(UploadToken.Unscanned(jailed, readyFolder, singleUse = false), Clock.System.now() + 1.minutes)
+        val tampered = signed.replace("&useUntil=", "&singleUse=true&useUntil=")
+        assertNotEquals(signed, tampered)
+        assertFailsWith<IllegalArgumentException> { tokens.parseOrNull(tampered) }
     }
 
     @Test
@@ -59,7 +74,7 @@ class UploadTokensTest {
      */
     @Test
     fun rewritingThePrefixToClaimScannedIsRejected() {
-        val unscanned = tokens.sign(UploadToken.Unscanned(jailed, readyFolder), Clock.System.now() + 1.minutes)
+        val unscanned = tokens.sign(UploadToken.Unscanned(jailed, readyFolder, singleUse = false), Clock.System.now() + 1.minutes)
         assertFailsWith<IllegalArgumentException> {
             tokens.parseOrNull(unscanned.replace("future:", "future-prescanned:"))
         }
@@ -97,7 +112,7 @@ class UploadTokensTest {
     /** Redirecting where verify promotes to must invalidate the token too. */
     @Test
     fun tamperedPromoteToIsRejected() {
-        val signed = tokens.sign(UploadToken.Unscanned(jailed, readyFolder), Clock.System.now() + 1.minutes)
+        val signed = tokens.sign(UploadToken.Unscanned(jailed, readyFolder, singleUse = false), Clock.System.now() + 1.minutes)
         val tampered = signed.replace("promoteTo=sf://files/uploaded", "promoteTo=sf://media/uploaded")
         assertNotEquals(signed, tampered)
         assertFailsWith<IllegalArgumentException> { tokens.parseOrNull(tampered) }
