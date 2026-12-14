@@ -61,7 +61,7 @@ private const val OVERLOAD_THRESHOLD_BYTES: Int = 24000
  */
 public class ModelRestUpdatesWebSocket<USER : HasId<*>?, T : HasId<ID>, ID : Comparable<ID>>(
     public val info: ModelInfo<USER, T, ID>,
-    public val key: Field<T, *>? = null,
+    public val key: Lens<T, *>? = null,
     public val permissionRevalidation: Duration = 5.minutes,
 ) : ServerBuilder() {
     init {
@@ -121,7 +121,7 @@ public class ModelRestUpdatesWebSocket<USER : HasId<*>?, T : HasId<ID>, ID : Com
                         )
                 }
             val newTopics: Set<WebSocketSubscriptionRequest<out PathSpec, *>> =
-                key?.let { key -> c.relevantHashCodesForKey(key) }?.mapTo(HashSet()) {
+                key?.let { key -> c.relevantHashCodes(key.fields) }?.mapTo(HashSet()) {
                     hashTopic.request(it)
                 } ?: setOf(generalTopic.request())
             // This path already re-resolved auth via info.table above, so the mask is refreshed here
@@ -233,8 +233,8 @@ public class ModelRestUpdatesWebSocket<USER : HasId<*>?, T : HasId<ID>, ID : Com
             key?.let { key ->
                 val hashes = changes.changes.asSequence().flatMap {
                     listOfNotNull(
-                        it.old?.let { key.get(it).hashCode() },
-                        it.new?.let { key.get(it).hashCode() },
+                        it.old?.let(key::get)?.hashCode(),
+                        it.new?.let(key::get)?.hashCode(),
                     )
                 }.distinct()
                 for (hash in hashes) {
@@ -252,33 +252,25 @@ public class ModelRestUpdatesWebSocket<USER : HasId<*>?, T : HasId<ID>, ID : Com
 }
 
 
-private fun <T, V> Condition<T>.relevantHashCodesForKey(key: Field<T, V>): Set<Int>? = when (this) {
-    is Condition.And<T> -> conditions
+/**
+ * Returns the hash codes of the values this condition allows at the end of [path], or `null` if it allows any value.
+ *
+ * [path] is the list of fields from the item down to the key, so a key of `User.address + Address.city` matches
+ * conditions nested as `OnField(address, OnField(city, ...))`.
+ */
+internal fun Condition<*>.relevantHashCodes(path: List<Field<*, *>>): Set<Int>? = when (this) {
+    is Condition.And<*> -> conditions
         .asSequence()
-        .mapNotNull { it.relevantHashCodesForKey(key) }
+        .mapNotNull { it.relevantHashCodes(path) }
         .reduceOrNull { a, b -> a.intersect(b) }
 
-    is Condition.Or<T> -> conditions
+    is Condition.Or<*> -> conditions
         .asSequence()
-        .map { it.relevantHashCodesForKey(key) }
+        .map { it.relevantHashCodes(path) }
         .reduceOrNull { a, b -> if (a == null || b == null) null else a.union(b) }
 
-    is Condition.OnField<*, *> -> if (this.key == key) condition.relevantHashCodes() else null
-    else -> null
-}
-
-private fun <T> Condition<T>.relevantHashCodes(): Set<Int>? = when (this) {
-    is Condition.And<T> -> conditions
-        .asSequence()
-        .mapNotNull { it.relevantHashCodes() }
-        .reduceOrNull { a, b -> a.intersect(b) }
-
-    is Condition.Or<T> -> conditions
-        .asSequence()
-        .map { it.relevantHashCodes() }
-        .reduceOrNull { a, b -> if (a == null || b == null) null else a.union(b) }
-
-    is Condition.Equal -> setOf(value.hashCode())
-    is Condition.Inside -> values.map { it.hashCode() }.toSet()
+    is Condition.OnField<*, *> -> if (key == path.firstOrNull()) condition.relevantHashCodes(path.drop(1)) else null
+    is Condition.Equal -> if (path.isEmpty()) setOf(value.hashCode()) else null
+    is Condition.Inside -> if (path.isEmpty()) values.map { it.hashCode() }.toSet() else null
     else -> null
 }
