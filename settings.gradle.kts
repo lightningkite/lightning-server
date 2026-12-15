@@ -69,6 +69,6 @@ dependencyResolutionManagement {
     }
     versionCatalogs {
         create("cli") { from("com.lightningkite.stack:kotliner-cli-catalog:1000.0.0") }
-        create("sa") { from("com.lightningkite.stack:service-abstractions-catalog:1002.0.1") }
+        create("sa") { from("com.lightningkite.stack:service-abstractions-catalog:1003.0.0") }
     }
 }
