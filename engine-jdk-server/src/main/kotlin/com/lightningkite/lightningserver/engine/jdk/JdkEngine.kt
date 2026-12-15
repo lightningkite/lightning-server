@@ -98,6 +98,12 @@ public class JdkEngine(
     private var httpServer: HttpServer? = null
 
     /**
+     * The port the server is bound to, or null before [start] is called.
+     * Useful for finding the actual port when configured with port 0 (OS-chosen).
+     */
+    public val boundPort: Int? get() = httpServer?.address?.port
+
+    /**
      * Starts the JDK HTTP server.
      *
      * This method:

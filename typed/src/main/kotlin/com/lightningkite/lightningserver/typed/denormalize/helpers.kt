@@ -20,6 +20,20 @@ internal fun requireMarkedDenormalized(target: Optic<*, *>) {
     }
 }
 
+/**
+ * Throws an [IllegalArgumentException] unless [target] is inside every nullable value that holds [reference].  Where
+ * one of them is `null` the reference can't be read, so nothing is copied and a target outside it would keep whatever a
+ * caller sent.
+ */
+internal fun requireInsideNullableParents(target: Optic<*, *>, reference: Optic<*, *>) {
+    val parents = reference.fields.dropLast(1)
+    val nullableParents = parents.take(parents.indexOfLast { it.serializer.descriptor.isNullable } + 1)
+    require(target.fields.take(nullableParents.size) == nullableParents) {
+        "$target is copied through $reference, which can't be read while ${nullableParents.joinToString(".")} is null, " +
+            "so $target must be inside ${nullableParents.joinToString(".")}."
+    }
+}
+
 // TODO: Api Recommendations
 // Claude:
 // - requireSourceOfTruth and requireMarkedDenormalized scan path.fields, so they can't see through a SealedSharedFieldLens.

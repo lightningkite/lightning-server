@@ -19,7 +19,7 @@ import kotlin.concurrent.thread
  * See [EngineHttpConformanceSuite] for the behaviors asserted.
  */
 class KtorHttpConformanceTest : EngineHttpConformanceSuite() {
-    override fun startEngine(port: Int, maxBodySize: Long): RunningEngine {
+    override fun startEngine(maxBodySize: Long): RunningEngine {
         val engine = KtorEngine(conformanceDefinition())
         engine.settings.run {
             generalSettings.useDefault()
@@ -33,14 +33,14 @@ class KtorHttpConformanceTest : EngineHttpConformanceSuite() {
             applyConformanceAppDefaults()
             ktorRunConfig set KtorRuntimeSettings(
                 host = "127.0.0.1",
-                port = port,
+                port = 0,
                 reliability = EngineReliabilitySettings(maxBodySize = maxBodySize.bytes),
             )
         }
         // KtorEngine.start(factory) blocks (wait = true), so it runs on a daemon thread; interrupting it
         // on close mirrors the existing KtorReliabilityTest teardown.
         val serverThread = thread(start = true, isDaemon = true) { engine.start(ServerCIO) }
-        awaitBound(port)
+        val port = awaitPort { engine.boundPort }
         return object : RunningEngine {
             override val port: Int = port
             override fun close() { serverThread.interrupt() }

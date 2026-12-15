@@ -1,6 +1,7 @@
 package com.lightningkite.lightningserver.typed.denormalize
 
 import com.lightningkite.lightningserver.BadRequestException
+import com.lightningkite.lightningserver.ForbiddenException
 import com.lightningkite.lightningserver.NotFoundException
 import com.lightningkite.lightningserver.auth.noAuth
 import com.lightningkite.lightningserver.definition.GeneralServerSettings
@@ -21,7 +22,9 @@ import com.lightningkite.services.data.Denormalized
 import com.lightningkite.services.data.Queryable
 import com.lightningkite.services.database.*
 import com.lightningkite.services.database.optics.notNull
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.toList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
 import kotlin.uuid.Uuid
 
@@ -74,6 +77,81 @@ class DenormalizationTest {
             }
         }
 
+        val frenchCityInfo = database.modelInfoWithDeno<HasId<*>?, DenoCity, Uuid>(
+            auth = noAuth,
+            tableName = "DenoFrenchCity",
+            permissions = {
+                ModelPermissions(
+                    create = condition { it.countryName eq "France" },
+                    read = Condition.Always,
+                    update = Condition.Always,
+                    delete = Condition.Always,
+                )
+            },
+        ) { city ->
+            city.country.denormalizes(countryInfo) { country ->
+                city.countryName watch country.name
+            }
+        }
+        val frenchCityRest = path.path("french-cities") include ModelRestEndpoints(frenchCityInfo)
+
+        val shoutingCityInfo = database.modelInfoWithDeno<HasId<*>?, DenoCity, Uuid>(
+            auth = noAuth,
+            tableName = "DenoShoutingCity",
+            permissions = { ModelPermissions.allowAll() },
+        ) { city ->
+            city.country.denormalizes(countryInfo) { country ->
+                city.countryName.watch(country.name) { it.name.uppercase() }
+            }
+        }
+        val shoutingCityRest = path.path("shouting-cities") include ModelRestEndpoints(shoutingCityInfo)
+
+        val countryReads = AtomicInteger()
+        val countedCountryInfo = database.modelInfo<HasId<*>?, DenoCountry, Uuid>(
+            auth = noAuth,
+            tableName = "DenoCountedCountry",
+            permissions = { ModelPermissions.allowAll() },
+            signals = { table ->
+                object : Table<DenoCountry> by table {
+                    override suspend fun find(
+                        condition: Condition<DenoCountry>,
+                        orderBy: List<SortPart<DenoCountry>>,
+                        skip: Int,
+                        limit: Int,
+                        maxQueryMs: Long,
+                    ): Flow<DenoCountry> {
+                        countryReads.incrementAndGet()
+                        return table.find(condition, orderBy, skip, limit, maxQueryMs)
+                    }
+                }
+            },
+        )
+        val countedCityInfo = database.modelInfoWithDeno<HasId<*>?, DenoCity, Uuid>(
+            auth = noAuth,
+            tableName = "DenoCountedCity",
+            permissions = { ModelPermissions.allowAll() },
+        ) { city ->
+            city.country.denormalizes(countedCountryInfo) { country ->
+                city.countryName watch country.name
+                city.countryNameWhenAssigned snapshot country.name
+            }
+        }
+        val countedCityRest = path.path("counted-cities") include ModelRestEndpoints(countedCityInfo)
+
+        val atlantis = DenoCountry(name = "Atlantis")
+        // A hook below the denormalizing layer that moves every new city to Atlantis.
+        val movedByHookCityInfo = database.modelInfoWithDeno<HasId<*>?, DenoCity, Uuid>(
+            auth = noAuth,
+            tableName = "DenoMovedByHookCity",
+            permissions = { ModelPermissions.allowAll() },
+            postPermissionsForUser = { table -> table.interceptCreate { it.copy(country = atlantis._id) } },
+        ) { city ->
+            city.country.denormalizes(countryInfo) { country ->
+                city.countryName watch country.name
+            }
+        }
+        val movedByHookCityRest = path.path("moved-by-hook-cities") include ModelRestEndpoints(movedByHookCityInfo)
+
         val cityRefresh = path.path("city-deno") include DenormalizationRefreshEndpoints(cityInfo)
         val personRefresh = path.path("person-deno") include DenormalizationRefreshEndpoints(personInfo)
         val personRest = path.path("people") include ModelRestEndpoints(personInfo)
@@ -99,6 +177,16 @@ class DenormalizationTest {
         ) { city ->
             city.country.denormalizes(DenoServer.countryInfo) { country ->
                 city.name watch country.name
+            }
+        }
+
+        val copiesOutsideTheNullableParent = database.modelInfoWithDeno<HasId<*>?, DenoPerson, Uuid>(
+            auth = noAuth,
+            tableName = "OutsideParentPerson",
+            permissions = { ModelPermissions.allowAll() },
+        ) { person ->
+            person.job.notNull.city.denormalizes(DenoServer.cityInfo) { city ->
+                person.countryName.snapshot { it.name }
             }
         }
     }
@@ -240,10 +328,82 @@ class DenormalizationTest {
             personInfo.table().insertOne(person)
         }
 
-        assertFailsWith<NotFoundException> {
+        assertFailsWith<BadRequestException> {
             personRest.modify.test(person._id, null, Modification { it.countryName assign "forged" })
         }
         execute { assertEquals("France", personInfo.table().get(person._id)!!.countryName) }
+    }
+
+    @Test
+    fun assigning_a_parent_recalculates_the_copies_inside_it() = denoTest {
+        val france = DenoCountry(name = "France")
+        val paris = DenoCity(country = france._id, name = "Paris")
+        val lyon = DenoCity(country = france._id, name = "Lyon")
+        val person = DenoPerson(city = paris._id, job = DenoJob(city = paris._id))
+        execute {
+            countryInfo.table().insertOne(france)
+            cityInfo.table().insertMany(listOf(paris, lyon))
+            personInfo.table().insertOne(person)
+        }
+
+        val moved = personRest.modify.test(person._id, null, Modification { it.job assign DenoJob(city = lyon._id, cityName = "forged") })
+        assertEquals("Lyon", moved.job?.cityName)
+
+        val unemployed = personRest.modify.test(person._id, null, Modification { it.job assign null })
+        assertNull(unemployed.job)
+    }
+
+    @Test
+    fun nested_reference_changed_without_assign_is_refused() = denoTest {
+        val france = DenoCountry(name = "France")
+        val paris = DenoCity(country = france._id, name = "Paris")
+        val lyon = DenoCity(country = france._id, name = "Lyon")
+        val person = DenoPerson(city = paris._id, job = DenoJob(city = paris._id))
+        execute {
+            countryInfo.table().insertOne(france)
+            cityInfo.table().insertMany(listOf(paris, lyon))
+            personInfo.table().insertOne(person)
+        }
+
+        // Ids are Comparable, so clamping the reference toward a target sets it to that target.
+        val toLyon = if (lyon._id < paris._id) Modification<DenoPerson> { it.job.notNull.city coerceAtMost lyon._id }
+        else Modification<DenoPerson> { it.job.notNull.city coerceAtLeast lyon._id }
+        assertFailsWith<BadRequestException> { personRest.modify.test(person._id, null, toLyon) }
+
+        execute { assertEquals(DenoJob(city = paris._id, cityName = "Paris"), personInfo.table().get(person._id)!!.job) }
+    }
+
+    @Test
+    fun callers_copy_under_an_unset_optional_reference_is_cleared() = denoTest {
+        val france = DenoCountry(name = "France")
+        val paris = DenoCity(country = france._id, name = "Paris")
+        execute {
+            countryInfo.table().insertOne(france)
+            cityInfo.table().insertOne(paris)
+        }
+
+        val inserted = personRest.insert.test(null, DenoPerson(city = paris._id, favoriteCityName = "forged"))
+
+        assertNull(inserted.favoriteCityName)
+        execute { assertNull(personInfo.table().get(inserted._id)!!.favoriteCityName) }
+    }
+
+    @Test
+    fun create_permission_judges_the_copied_value_not_the_callers() = denoTest {
+        val france = DenoCountry(name = "France")
+        val spain = DenoCountry(name = "Spain")
+        execute { countryInfo.table().insertMany(listOf(france, spain)) }
+
+        assertFailsWith<ForbiddenException> {
+            frenchCityRest.insert.test(null, DenoCity(country = spain._id, name = "Madrid", countryName = "France"))
+        }
+        assertFailsWith<ForbiddenException> {
+            frenchCityRest.upsert.test(Uuid.random(), null, DenoCity(country = spain._id, name = "Madrid", countryName = "France"))
+        }
+        execute { assertEquals(0, frenchCityInfo.table().count()) }
+
+        val paris = frenchCityRest.insert.test(null, DenoCity(country = france._id, name = "Paris", countryName = "Spain"))
+        assertEquals("France", paris.countryName)
     }
 
     @Test
@@ -270,6 +430,68 @@ class DenormalizationTest {
     fun writing_an_unmarked_field_fails_when_built() {
         val error = assertFailsWith<IllegalArgumentException> { MisconfiguredServer.writesAnUnmarkedField.denormalizations }
         assertContains(error.message!!, "must be marked @Denormalized")
+    }
+
+    @Test
+    fun calculated_copies_belong_to_the_server() = denoTest {
+        val france = DenoCountry(name = "France")
+        val spain = DenoCountry(name = "Spain")
+        val paris = DenoCity(country = france._id, name = "Paris")
+        execute { countryInfo.table().insertMany(listOf(france, spain)) }
+
+        assertEquals("FRANCE", shoutingCityRest.insert.test(null, paris.copy(countryName = "forged")).countryName)
+        assertEquals("SPAIN", shoutingCityRest.modify.test(paris._id, null, Modification { it.country assign spain._id }).countryName)
+        assertFailsWith<BadRequestException> {
+            shoutingCityRest.modify.test(paris._id, null, Modification { it.countryName assign "forged" })
+        }
+        // Marked @Denormalized, but no denormalization of this model writes it, so callers may.
+        assertEquals("kept", shoutingCityRest.modify.test(paris._id, null, Modification { it.countryNameWhenAssigned assign "kept" }).countryNameWhenAssigned)
+    }
+
+    @Test
+    fun each_write_fetches_each_referenced_row_once() = denoTest {
+        val france = DenoCountry(name = "France")
+        val spain = DenoCountry(name = "Spain")
+        val paris = DenoCity(country = france._id, name = "Paris")
+        execute { countedCountryInfo.table().insertMany(listOf(france, spain)) }
+        suspend fun readsDuring(action: suspend () -> Unit): Int {
+            countryReads.set(0)
+            action()
+            return countryReads.get()
+        }
+
+        assertEquals(1, readsDuring { countedCityRest.insert.test(null, paris) })
+        assertEquals(2, readsDuring {
+            countedCityRest.insertBulk.test(null, listOf(DenoCity(country = france._id), DenoCity(country = spain._id)))
+        })
+        // Rows sharing a reference still fetch it once each.
+        assertEquals(2, readsDuring {
+            countedCityRest.insertBulk.test(null, listOf(DenoCity(country = france._id), DenoCity(country = france._id)))
+        })
+        assertEquals(1, readsDuring { countedCityRest.upsert.test(Uuid.random(), null, DenoCity(country = spain._id)) })
+        assertEquals(1, readsDuring { countedCityRest.upsert.test(paris._id, null, paris.copy(country = spain._id)) })
+        assertEquals(1, readsDuring { countedCityRest.replace.test(paris._id, null, paris) })
+        assertEquals(1, readsDuring { countedCityRest.modify.test(paris._id, null, Modification { it.country assign spain._id }) })
+        assertEquals(1, readsDuring { execute { countedCityInfo.table().insertOne(DenoCity(country = france._id)) } })
+        assertEquals("Spain", countedCityRest.detail.test(paris._id, null, Unit).countryName)
+    }
+
+    @Test
+    fun a_reference_set_below_the_denormalizing_layer_is_not_followed() = denoTest {
+        val spain = DenoCountry(name = "Spain")
+        execute { countryInfo.table().insertMany(listOf(spain, atlantis)) }
+
+        val city = movedByHookCityRest.insert.test(null, DenoCity(country = spain._id, name = "Madrid"))
+
+        // Pinned, not wanted: hooks that set a reference belong in prePermissionsForUser.
+        assertEquals(atlantis._id, city.country)
+        assertEquals("Spain", city.countryName)
+    }
+
+    @Test
+    fun block_target_outside_its_references_nullable_parent_fails_when_built() {
+        val error = assertFailsWith<IllegalArgumentException> { MisconfiguredServer.copiesOutsideTheNullableParent.denormalizations }
+        assertContains(error.message!!, "must be inside job")
     }
 
     @Test

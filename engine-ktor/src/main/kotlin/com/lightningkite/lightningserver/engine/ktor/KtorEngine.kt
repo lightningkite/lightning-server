@@ -367,6 +367,14 @@ public class KtorEngine(
      * engine.start(Netty)
      * ```
      */
+    /**
+     * The port the server is bound to, or null until it is accepting connections.
+     * Useful for finding the actual port when configured with port 0 (OS-chosen).
+     */
+    @Volatile
+    public var boundPort: Int? = null
+        private set
+
     @JvmOverloads
     public fun <TEngine : ApplicationEngine, TConfiguration : ApplicationEngine.Configuration> start(
         factory: ApplicationEngineFactory<TEngine, TConfiguration>,
@@ -384,6 +392,9 @@ public class KtorEngine(
             module = { adapt() },
             watchPaths = listOf()
         )
+        server.monitor.subscribe(ServerReady) {
+            boundPort = runBlocking { server.engine.resolvedConnectors().first().port }
+        }
         // 2.4: graceful shutdown on SIGTERM/SIGINT — stop accepting + drain in-flight, then
         // disconnect services. We block below to preserve the wait=true contract of the old call.
         registerShutdownHook {

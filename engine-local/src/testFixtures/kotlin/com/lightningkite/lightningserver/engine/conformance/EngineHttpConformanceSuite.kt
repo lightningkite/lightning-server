@@ -16,8 +16,6 @@ import com.lightningkite.lightningserver.serialization.registerBasicMediaTypeCod
 import com.lightningkite.lightningserver.serialization.takeUnlessEmpty
 import com.lightningkite.lightningserver.settings.ServerSettings
 import kotlinx.coroutines.delay
-import java.net.InetSocketAddress
-import java.net.ServerSocket
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -40,8 +38,8 @@ import kotlin.time.Duration.Companion.seconds
  * as a single set of assertions run against each engine over a real loopback socket.
  *
  * ## How to add an engine
- * Subclass this in the engine's `test` source set and implement [startEngine]: bind the engine to the
- * given port, map [maxBodySize] onto the engine's own body-cap setting, and return a [RunningEngine]
+ * Subclass this in the engine's `test` source set and implement [startEngine]: bind the engine to port 0 (OS-chosen),
+ * map [maxBodySize] onto the engine's own body-cap setting, and return a [RunningEngine] reporting the real port,
  * whose [RunningEngine.close] stops it. Every `@Test` here then runs against that engine automatically.
  *
  * Behaviors that are NOT engine-level and are therefore covered elsewhere:
@@ -65,10 +63,10 @@ public abstract class EngineHttpConformanceSuite {
     }
 
     /**
-     * Start THIS engine bound to [port], enforcing [maxBodySize] bytes on request bodies, serving
+     * Start THIS engine on an OS-chosen port, enforcing [maxBodySize] bytes on request bodies, serving
      * [conformanceDefinition]. Must return only once the engine is accepting connections.
      */
-    protected abstract fun startEngine(port: Int, maxBodySize: Long): RunningEngine
+    protected abstract fun startEngine(maxBodySize: Long): RunningEngine
 
     /** The single server definition every engine serves for these tests. */
     protected fun conformanceDefinition(): ServerDefinition = ConformanceServer.build()
@@ -82,21 +80,17 @@ public abstract class EngineHttpConformanceSuite {
         ConformanceServer.cors.useDefault()
     }
 
-    /** Reserve a currently-free loopback port. */
-    protected fun freePort(): Int = ServerSocket(0).use { (it.localSocketAddress as InetSocketAddress).port }
-
-    /** Block until [port] accepts a TCP connection, so tests never race engine startup. */
-    protected fun awaitBound(port: Int, timeoutMillis: Long = 15_000) {
+    /**
+     * Block until the engine reports the port the OS gave it (it was started on port 0),
+     * so tests never race engine startup.
+     */
+    protected fun awaitPort(timeoutMillis: Long = 15_000, boundPort: () -> Int?): Int {
         val deadline = System.currentTimeMillis() + timeoutMillis
         while (System.currentTimeMillis() < deadline) {
-            try {
-                java.net.Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 100) }
-                return
-            } catch (_: Exception) {
-                Thread.sleep(50)
-            }
+            boundPort()?.let { return it }
+            Thread.sleep(50)
         }
-        fail("Engine never bound to port $port within ${timeoutMillis}ms")
+        fail("Engine never reported a bound port within ${timeoutMillis}ms")
     }
 
     // --- Shared HTTP client (JDK built-in, so no engine test needs an extra HTTP client dependency) ---
@@ -118,7 +112,7 @@ public abstract class EngineHttpConformanceSuite {
 
     @Test
     public fun nosniff_present_on_ok_response() {
-        startEngine(freePort(), maxBodySize).use { running ->
+        startEngine(maxBodySize).use { running ->
             val resp = client().send(
                 request(running.port, "/hello").GET().build(),
                 BodyHandlers.ofString(),
@@ -135,7 +129,7 @@ public abstract class EngineHttpConformanceSuite {
 
     @Test
     public fun nosniff_present_on_error_response() {
-        startEngine(freePort(), maxBodySize).use { running ->
+        startEngine(maxBodySize).use { running ->
             // Unmatched path -> 404 produced by the exception handler; it must still flow back out through
             // the outermost SecurityHeadersInterceptor.
             val resp = client().send(
@@ -153,7 +147,7 @@ public abstract class EngineHttpConformanceSuite {
 
     @Test
     public fun head_falls_back_to_get_without_body() {
-        startEngine(freePort(), maxBodySize).use { running ->
+        startEngine(maxBodySize).use { running ->
             val resp = client().send(
                 request(running.port, "/hello").method("HEAD", HttpRequest.BodyPublishers.noBody()).build(),
                 BodyHandlers.ofString(),
@@ -171,7 +165,7 @@ public abstract class EngineHttpConformanceSuite {
 
     @Test
     public fun trailing_slash_redirects_307() {
-        startEngine(freePort(), maxBodySize).use { running ->
+        startEngine(maxBodySize).use { running ->
             // /hello is registered without a trailing slash; requesting /hello/ should 307 to /hello.
             val resp = client().send(
                 request(running.port, "/hello/").GET().build(),
@@ -185,7 +179,7 @@ public abstract class EngineHttpConformanceSuite {
 
     @Test
     public fun cors_reflects_allowed_origin() {
-        startEngine(freePort(), maxBodySize).use { running ->
+        startEngine(maxBodySize).use { running ->
             val resp = client().send(
                 request(running.port, "/hello").GET()
                     .header("Origin", allowedOrigin).build(),
@@ -202,7 +196,7 @@ public abstract class EngineHttpConformanceSuite {
 
     @Test
     public fun options_preflight_returns_allowed_methods() {
-        startEngine(freePort(), maxBodySize).use { running ->
+        startEngine(maxBodySize).use { running ->
             // NOTE ON expectations.md: the OPTIONS contract the framework actually implements is CORS
             // preflight (via CorsInterceptor), not the static `Allow: OPTIONS, GET, HEAD, POST` /
             // `Accept-Post` / `Accept-Ranges` header block listed in expectations.md. Those latter headers
@@ -231,7 +225,7 @@ public abstract class EngineHttpConformanceSuite {
 
     @Test
     public fun hsts_absent_over_http() {
-        startEngine(freePort(), maxBodySize).use { running ->
+        startEngine(maxBodySize).use { running ->
             val resp = client().send(
                 request(running.port, "/hello").GET().build(),
                 BodyHandlers.ofString(),
@@ -247,7 +241,7 @@ public abstract class EngineHttpConformanceSuite {
 
     @Test
     public fun handler_timeout_returns_503() {
-        startEngine(freePort(), maxBodySize).use { running ->
+        startEngine(maxBodySize).use { running ->
             val resp = client().send(
                 request(running.port, "/slow").GET().build(),
                 BodyHandlers.ofString(),
@@ -263,7 +257,7 @@ public abstract class EngineHttpConformanceSuite {
 
     @Test
     public fun oversized_body_returns_413() {
-        startEngine(freePort(), maxBodySize).use { running ->
+        startEngine(maxBodySize).use { running ->
             val resp = client().send(
                 request(running.port, "/echo")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(ByteArray((maxBodySize + 1).toInt()) { 'x'.code.toByte() }))
@@ -280,7 +274,7 @@ public abstract class EngineHttpConformanceSuite {
 
     @Test
     public fun request_declaring_an_empty_body_has_an_empty_body() {
-        startEngine(freePort(), maxBodySize).use { running ->
+        startEngine(maxBodySize).use { running ->
             // The JDK client sends `Content-Length: 0` for an empty POST.
             fun send(path: String) = client().send(
                 request(running.port, path).POST(HttpRequest.BodyPublishers.noBody()).build(),
@@ -295,7 +289,7 @@ public abstract class EngineHttpConformanceSuite {
 
     @Test
     public fun request_without_a_body_has_a_null_body() {
-        startEngine(freePort(), maxBodySize).use { running ->
+        startEngine(maxBodySize).use { running ->
             // No Content-Length and no Transfer-Encoding at all, which no client library will send for a POST.
             val undeclared = java.net.Socket("127.0.0.1", running.port).use { socket ->
                 socket.soTimeout = 5_000
@@ -325,7 +319,7 @@ public abstract class EngineHttpConformanceSuite {
 
     @Test
     public fun request_with_a_body_has_a_body() {
-        startEngine(freePort(), maxBodySize).use { running ->
+        startEngine(maxBodySize).use { running ->
             val declared = client().send(
                 request(running.port, "/body-kind").POST(HttpRequest.BodyPublishers.ofString("abc")).build(),
                 BodyHandlers.ofString(),
@@ -345,7 +339,7 @@ public abstract class EngineHttpConformanceSuite {
 
     @Test
     public fun empty_body_of_undeclared_length_reads_as_no_body() {
-        startEngine(freePort(), maxBodySize).use { running ->
+        startEngine(maxBodySize).use { running ->
             // A stream publisher has no known length, so each of these goes out chunked: the headers
             // promise a body, and only reading it shows whether anything is in it.
             fun send(content: String) = client().send(
@@ -362,7 +356,7 @@ public abstract class EngineHttpConformanceSuite {
 
     @Test
     public fun oversized_body_of_undeclared_length_returns_413() {
-        startEngine(freePort(), maxBodySize).use { running ->
+        startEngine(maxBodySize).use { running ->
             // A stream publisher has no known length, so the body goes out chunked: there is no
             // Content-Length to reject up front, and the limit can only be hit while a handler reads.
             val resp = client().send(
@@ -381,7 +375,7 @@ public abstract class EngineHttpConformanceSuite {
 
     @Test
     public fun oversized_body_returns_413_even_if_the_handler_swallows_the_failure() {
-        startEngine(freePort(), maxBodySize).use { running ->
+        startEngine(maxBodySize).use { running ->
             val resp = client().send(
                 request(running.port, "/swallow")
                     .POST(HttpRequest.BodyPublishers.ofInputStream { java.io.ByteArrayInputStream(ByteArray(50_000)) })
