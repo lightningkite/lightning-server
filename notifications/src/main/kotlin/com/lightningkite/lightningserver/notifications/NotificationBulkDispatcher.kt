@@ -65,7 +65,7 @@ public abstract class NotificationBulkDispatcher<USER : HasId<UID>, UID : Compar
     public val push: (Runtime<NotificationService>)? = null,
     public val refreshSchedule: Schedule = Schedule.Frequency(1.minutes),
     public val timeout: Duration = 5.minutes,
-    webSocketKey: Field<Notification<UID, CONTENT>, *>? = info.serializer.fieldInApp,
+    webSocketKey: Lens<Notification<UID, CONTENT>, *>? = Lens(info.serializer).inApp,
 ) : ServerBuilder(), NotificationEndpoints.Dispatcher<UID, CONTENT> {
     init {
         sdkSettings.defaultInfo = SdkModule.Info("NotificationsApi")

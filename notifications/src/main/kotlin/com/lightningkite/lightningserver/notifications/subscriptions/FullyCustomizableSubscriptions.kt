@@ -79,7 +79,7 @@ public class FullyCustomizableSubscriptionsWithAuth<AUTH : HasId<*>?, USER : Has
     info: ModelInfo<AUTH, NotificationEventSubscription<UID>, UserEventType<UID>>,
     users: ModelInfo<*, USER, UID>,
     private val principal: PrincipalType<USER, UID>,
-    webSocketKey: Field<NotificationEventSubscription<UID>, *> = info.serializer.field_id,
+    webSocketKey: Lens<NotificationEventSubscription<UID>, *> = Lens(info.serializer)._id.user,
     private val suppressRejectedAuthenticationWarnings: Boolean = false,
 ) : NotificationEndpoints.Subscriptions<USER, UID>, ServerBuilder() {
 

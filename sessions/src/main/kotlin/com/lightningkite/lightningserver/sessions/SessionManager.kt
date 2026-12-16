@@ -84,13 +84,13 @@ public abstract class SessionManager<SUBJECT : HasId<ID>, ID : Comparable<ID>>(
      * Whether the refresh token cookie is marked `Secure`. Turn it off only for local development over plain http,
      * where native clients and Safari won't send a `Secure` cookie.
      */
-    private val refreshTokenCookieSecure: Runtime<Boolean> = Runtime { true },
+    private val refreshTokenCookieSecure: Runtime<Boolean> = Runtime.Constant(true),
     /**
      * Whether [read] accepts a refresh token as a bearer credential, for legacy clients that send one instead of an
      * access token. Off by default: the long-lived token then travels on every request, and each use writes to the
      * database. A rotating session's refresh token is never accepted this way: see [rotateRefreshToken].
      */
-    private val acceptRefreshTokenAsBearer: Runtime<Boolean> = Runtime { false },
+    private val acceptRefreshTokenAsBearer: Runtime<Boolean> = Runtime.Constant(false),
 ) : ServerBuilder(), Authentication.Reader<SUBJECT> {
     public object Scopes {
         public val self: RequiredScope = RequiredScope("auth:self")
