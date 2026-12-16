@@ -1,5 +1,6 @@
 package com.lightningkite.lightningserver.typed.denormalize
 
+import com.lightningkite.lightningserver.BadRequestException
 import com.lightningkite.lightningserver.auth.AuthRequirement
 import com.lightningkite.lightningserver.auth.Subscope
 import com.lightningkite.lightningserver.definition.Runtime
@@ -18,12 +19,14 @@ import com.lightningkite.services.database.optics.Lens
 import com.lightningkite.lightningserver.typed.getOrBadRequest
 import com.lightningkite.services.database.Condition
 import com.lightningkite.services.database.Database
+import com.lightningkite.services.database.EntryChange
 import com.lightningkite.services.database.ModelPermissions
 import com.lightningkite.services.database.Modification
+import com.lightningkite.services.database.UpdateRestrictions
 import com.lightningkite.services.database.vet
-import com.lightningkite.services.database.interceptCreate
+import com.lightningkite.services.database.projection
+import com.lightningkite.services.database.interceptChange
 import com.lightningkite.services.database.interceptModification
-import com.lightningkite.services.database.interceptReplace
 import kotlinx.serialization.KSerializer
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -43,9 +46,11 @@ public interface ModelInfoWithDeno<USER : HasId<*>?, T : HasId<ID>, ID : Compara
 /**
  * Creates a [ModelInfo] like [modelInfo] whose table also copies data from the models it references.
  *
- * Each denormalization is declared on a reference field with `denormalizes`:
- * - On create and replace, it fetches the referenced model and fills in the denormalized fields.
- * - On a modification that changes the reference, it recalculates them.
+ * Each denormalization is declared on a reference field with `denormalizes`, and each field it writes (a copy) with
+ * `watch` or `snapshot`:
+ * - On create and replace, it fetches the referenced model and calculates the copies.
+ * - On a modification that assigns the reference, it recalculates them. Changing a reference any other way, such as
+ *   `coerceAtMost` on an id, throws a [BadRequestException].
  * - With `watch`, a change to the referenced model updates every model that references it. With `snapshot`, it doesn't.
  *
  * Denormalizations read from the source of truth only. Reading a field the referenced model marks `@Denormalized`
@@ -56,21 +61,33 @@ public interface ModelInfoWithDeno<USER : HasId<*>?, T : HasId<ID>, ID : Compara
  * a.c.denormalizes(C.info) { c -> a.cName watch c.name }
  * ```
  *
- * Fields written by the infix `watch` or `snapshot` must be marked `@Denormalized`. Mark them `cannotBeModified()` in the update
- * restrictions too, so callers can't write them; the denormalizations still can. The caller chooses the reference,
- * so a denormalized field shows the referenced model's value to anyone who can read this model.
+ * Copies must be marked `@Denormalized` and sit inside every nullable value that holds their reference; both are
+ * checked when the denormalizations are built. A `@Denormalized` field no denormalization writes, such as a total the
+ * app's own hooks maintain, is left alone.
+ *
+ * The copies belong to the server, so they need no `cannotBeModified()`:
+ * - A caller's modification that writes a copy throws a [BadRequestException], unless it also assigns the reference
+ *   the copy comes from, in which case the recalculated value is stored.
+ * - Values a caller sends in a copy on create, replace or upsert are replaced by the recalculated ones, so a client can
+ *   send back a row it read.
+ * - [permissions] judge the recalculated values: create rules, and `requires` or `mustBe` update restrictions on a copy,
+ *   see what will be stored. A `cannotBeModified()` on a copy is ignored, since it would refuse every reference change.
+ *
+ * The copies are calculated once per write: for callers, after [prePermissionsForUser] and before the permission
+ * check; for system access, after [systemAccess]. A reference that [postPermissionsForUser],
+ * [log] or [signals] sets is therefore not followed, and its copies keep the values calculated from the reference the
+ * write came in with. Set references in [prePermissionsForUser] instead.
+ *
+ * The caller chooses the reference, so a copy shows the referenced model's value to anyone who can read this model.
+ * To limit what a caller may reference, copy the field that scopes access (such as the referenced model's owner) onto
+ * this model, and test that copy in this model's `create` rule and in a `mustBe` update restriction on it.
  *
  * Example:
  * ```kotlin
  * val announcementInfo = Server.database.modelInfoWithDeno<User, Announcement, Announcement.ID>(
  *     auth = UserAuth.require(),
  *     tableName = "Announcement",
- *     permissions = {
- *         permissions(auth).withAdditionalUpdateRestrictions {
- *             it.courseProvider.cannotBeModified()
- *             it.courseTitle.cannotBeModified()
- *         }
- *     },
+ *     permissions = { permissions(auth) },
  * ) { announcement ->
  *     announcement.course.denormalizes(CourseEndpoints.info) { course ->
  *         // Kept in sync: updates whenever Course.providerName changes
@@ -78,6 +95,9 @@ public interface ModelInfoWithDeno<USER : HasId<*>?, T : HasId<ID>, ID : Compara
  *
  *         // Copied when announcement.course is set; later changes to the course are not copied
  *         announcement.courseTitle snapshot course.title
+ *
+ *         // Calculated: recalculated whenever Course.title or Course.code changes
+ *         announcement.courseLabel.watch(course.title, course.code) { "${it.title} (${it.code})" }
  *     }
  * }
  * ```
@@ -128,25 +148,53 @@ public fun <USER : HasId<*>?, T : HasId<ID>, ID : Comparable<ID>> Runtime<Databa
 ): ModelInfoWithDeno<USER, T, ID> {
     // Claude: lazy so that models can reference each other's ModelInfo regardless of declaration order.
     val built = lazy { DenormalizationBuilder<T>().apply { denormalizations(IdentityLens(serializer)) }.denormalizations }
+    val copies by lazy { built.value.flatMap { deno -> deno.calculations.map { it.target } } }
     val info = explicitModelInfo(
         auth = auth,
         serializer = serializer,
         idSerializer = idSerializer,
         tableName = tableName,
         subscope = subscope,
-        // Claude: the signals slot is inside permissions, so they judge only the caller's modification, and outside the change listeners, so those see the denormalized fields.
-        signals = { table -> signals(table).applyDenormalizations(built.value) },
+        signals = signals,
         log = log,
-        systemAccess = systemAccess,
+        // Claude: table() and table(auth) share nothing above signals, so each gets one denormalizing layer, which
+        // fetches each referenced row once.
+        systemAccess = { table -> systemAccess(table.denormalizing(built.value)) },
         postPermissionsForUser = postPermissionsForUser,
-        permissions = permissions,
-        prePermissionsForUser = prePermissionsForUser,
+        permissions = {
+            val rules = permissions()
+            // Claude: only the server writes copies (the caller's writes are refused before permissions), so a rule
+            // forbidding every write to one would refuse every change of its reference.  Whitelist mode needs a rule
+            // to allow those writes at all.  Conditional rules on copies stay, judging the calculated values.
+            rules.copy(updateRestrictions = rules.updateRestrictions.copy(
+                fields = rules.updateRestrictions.fields.map { rule ->
+                    val onACopy = copies.any { it.fields == rule.property.fields }
+                    if (onACopy && rule.requires == Condition.Never) rule.copy(requires = Condition.Always) else rule
+                } + copies.map { UpdateRestrictions.Part(it, requires = Condition.Always, limitedTo = Condition.Always) }
+            ))
+        },
+        // Claude: outside permissions, so they judge the copies that will be stored instead of the caller's.
+        prePermissionsForUser = { table ->
+            prePermissionsForUser(table
+                .denormalizing(built.value)
+                .interceptModification { callerModification ->
+                    for (deno in built.value) {
+                        var assignsReference = false
+                        callerModification.vet(deno.reference) { assignsReference = true }
+                        for (calculation in deno.calculations) {
+                            if (!assignsReference && callerModification.projection(calculation.target) != null)
+                                throw BadRequestException("${calculation.target} is copied from another record, so it can't be written directly.")
+                        }
+                    }
+                    callerModification
+                })
+        },
     )
     val modelInfo = object : ModelInfoWithDeno<USER, T, ID>, ModelInfo<USER, T, ID> by info {
         override val denormalizations: List<Denormalization<T, *, *, *>> by built
 
         context(server: ServerRuntime)
-        override fun baseTableWithDenormalizations(): Table<T> = baseTable().applyDenormalizations(built.value)
+        override fun baseTableWithDenormalizations(): Table<T> = baseTable().denormalizing(built.value)
     }
 
     val listening = AtomicBoolean(false)
@@ -167,14 +215,70 @@ public fun <USER : HasId<*>?, T : HasId<ID>, ID : Comparable<ID>> Runtime<Databa
 }
 
 context(_: ServerRuntime)
-private fun <T : Any> Table<T>.applyDenormalizations(denormalizations: List<Denormalization<T, *, *, *>>): Table<T> =
-    // Claude: foldRight so the first declared denormalization intercepts first; later ones read the references it sets.
-    denormalizations.foldRight(this) { deno, table ->
-        when (deno) {
-            is Denormalization.RequiredRef<T, *, *> -> table.denormalizeImpl(deno)
-            is Denormalization.OptionalRef<T, *, *> -> table.denormalizeNullableImpl(deno)
+private fun <T : Any> Table<T>.denormalizing(denormalizations: List<Denormalization<T, *, *, *>>): Table<T> {
+    suspend fun withCopies(modification: Modification<T>): Modification<T> =
+        denormalizations.copiesFor(modification)?.let { Modification.Chain(listOf(modification, it)) } ?: modification
+
+    val denormalized = interceptChange { withCopies(it) }
+    // Claude: interceptChange calculates an upsert's copies twice, for its modification and for the model it inserts.
+    // A REST upsert's modification assigns that model, so its copies serve both.
+    return object : Table<T> by denormalized {
+        override suspend fun upsertOne(condition: Condition<T>, modification: Modification<T>, model: T): EntryChange<T> {
+            val changed = withCopies(modification)
+            val created = if (modification == Modification.Assign(model)) changed(model) else withCopies(Modification.Assign(model))(model)
+            return this@denormalizing.upsertOne(condition, changed, created)
+        }
+
+        override suspend fun upsertOneIgnoringResult(condition: Condition<T>, modification: Modification<T>, model: T): Boolean {
+            val changed = withCopies(modification)
+            val created = if (modification == Modification.Assign(model)) changed(model) else withCopies(Modification.Assign(model))(model)
+            return this@denormalizing.upsertOneIgnoringResult(condition, changed, created)
         }
     }
+}
+
+/** The modification recalculating the copies of every reference [modification] assigns, or `null` if it assigns none. */
+context(_: ServerRuntime)
+private suspend fun <T : Any> List<Denormalization<T, *, *, *>>.copiesFor(modification: Modification<T>): Modification<T>? {
+    val copies = ArrayList<Modification<T>>()
+    for (deno in this) {
+        // Claude: later denormalizations read the references earlier ones copy.
+        val soFar = Modification.Chain(listOf(modification) + copies)
+        copies += when (deno) {
+            is Denormalization.RequiredRef<T, *, *> -> deno.copiesFor(soFar)
+            is Denormalization.OptionalRef<T, *, *> -> deno.copiesFor(soFar)
+        } ?: continue
+    }
+    return if (copies.isEmpty()) null else Modification.Chain(copies)
+}
+
+context(_: ServerRuntime)
+private suspend fun <Model : Any, Referenced : HasId<RID>, RID : Comparable<RID>> Denormalization.RequiredRef<Model, Referenced, RID>.copiesFor(
+    modification: Modification<Model>,
+): Modification<Model>? {
+    var newReference: RID? = null
+    modification.vet(reference) {
+        if (it !is Modification.Assign) throw BadRequestException("$reference can only be changed by assigning it, so the fields copied through it are recalculated.")
+        newReference = it.value
+    }
+    val id = newReference ?: return null
+    return setDenormalizations(info.table().getOrBadRequest(id))
+}
+
+context(_: ServerRuntime)
+private suspend fun <Model : Any, Referenced : HasId<RID>, RID : Comparable<RID>> Denormalization.OptionalRef<Model, Referenced, RID>.copiesFor(
+    modification: Modification<Model>,
+): Modification<Model>? {
+    var assigned = false
+    var newReference: RID? = null
+    modification.vet(reference) {
+        if (it !is Modification.Assign) throw BadRequestException("$reference can only be changed by assigning it, so the fields copied through it are recalculated.")
+        assigned = true
+        newReference = it.value
+    }
+    if (!assigned) return null
+    return setDenormalizations(newReference?.let { info.table().getOrBadRequest(it) })
+}
 
 private fun <Model : Any, Ref : HasId<RID>, RID : Comparable<RID>> Denormalization.RequiredRef<Model, Ref, RID>.listenForDenormalizations(
     table: context(ServerRuntime) () -> Table<Model>,
@@ -203,68 +307,6 @@ private fun <Model : Any, Ref : HasId<RID>, RID : Comparable<RID>> Denormalizati
         }
     }
 }
-
-/**
- * Internal implementation that adds denormalization interceptors for required references.
- * Intercepts create, replace, and modification operations to automatically denormalize data.
- */
-context(_: ServerRuntime)
-private fun <Model : Any, Referenced : HasId<RID>, RID : Comparable<RID>> Table<Model>.denormalizeImpl(
-    deno: Denormalization.RequiredRef<Model, Referenced, RID>,
-): Table<Model> = this
-    .interceptCreate { model ->
-        val id = deno.reference.get(model) ?: return@interceptCreate model
-        deno.setDenormalizations(deno.info.table().getOrBadRequest(id)).invoke(model)
-    }
-    .interceptReplace { model ->
-        val id = deno.reference.get(model) ?: return@interceptReplace model
-        deno.setDenormalizations(deno.info.table().getOrBadRequest(id)).invoke(model)
-    }
-    .interceptModification { incomingMod ->
-        var newReference: RID? = null
-        incomingMod.vet(deno.reference) { if (it is Modification.Assign) newReference = it.value }
-        val id = newReference ?: return@interceptModification incomingMod
-        Modification.Chain(listOf(incomingMod, deno.setDenormalizations(deno.info.table().getOrBadRequest(id))))
-    }
-
-/**
- * Internal implementation that adds denormalization interceptors for optional references.
- * Intercepts create, replace, and modification operations to automatically denormalize data.
- */
-context(_: ServerRuntime)
-private fun <Model : Any, Referenced : HasId<RID>, RID : Comparable<RID>> Table<Model>.denormalizeNullableImpl(
-    deno: Denormalization.OptionalRef<Model, Referenced, RID>,
-): Table<Model> = this
-    .interceptCreate { model ->
-        val reference = deno.reference.get(model)?.let { deno.info.table().getOrBadRequest(it) }
-        deno.setDenormalizations(reference).invoke(model)
-    }
-    .interceptReplace { model ->
-        val reference = deno.reference.get(model)?.let { deno.info.table().getOrBadRequest(it) }
-        deno.setDenormalizations(reference).invoke(model)
-    }
-    .interceptModification { incomingMod ->
-        var updatedMod = incomingMod
-        var changed = false
-        var newReference: RID? = null
-        incomingMod.vet(deno.reference) {
-            when (it) {
-                is Modification.Assign -> {
-                    changed = true
-                    newReference = it.value
-                }
-
-                else -> {}
-            }
-        }
-        if (changed) {
-            val source = newReference?.let { deno.info.table().getOrBadRequest(it) }
-            updatedMod = Modification.Chain(
-                listOf(incomingMod, deno.setDenormalizations(source))
-            )
-        }
-        updatedMod
-    }
 
 // TODO: Api Recommendations
 // Claude:

@@ -65,8 +65,7 @@ class UploadEarlyNoScannerTest {
         database set Database.Settings()
     }) {
         val prepare = uploadEarly.endpoint.test(null, Unit)
-        val key = uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.key
-        files().root.then("uploaded").then(key).put(TypedData.text("hello", MediaType.Text.Plain))
+        uploadEarly.tokens().parseOrNull(prepare.token.raw)!!.file.put(TypedData.text("hello", MediaType.Text.Plain))
 
         val ser = uploadEarly.serializer()
         val resolved = Json { serializersModule = serializersModuleOf(ser) }

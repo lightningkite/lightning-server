@@ -18,7 +18,7 @@ import kotlin.time.Duration.Companion.seconds
  * See [EngineHttpConformanceSuite] for the behaviors asserted.
  */
 class JdkHttpConformanceTest : EngineHttpConformanceSuite() {
-    override fun startEngine(port: Int, maxBodySize: Long): RunningEngine {
+    override fun startEngine(maxBodySize: Long): RunningEngine {
         val engine = JdkEngine(conformanceDefinition())
         engine.settings.run {
             generalSettings.useDefault()
@@ -32,7 +32,7 @@ class JdkHttpConformanceTest : EngineHttpConformanceSuite() {
             applyConformanceAppDefaults()
             jdkRunConfig set JdkRuntimeSettings(
                 host = "127.0.0.1",
-                port = port,
+                port = 0,
                 reliability = EngineReliabilitySettings(
                     maxBodySize = maxBodySize.bytes,
                     workerThreads = 4,
@@ -41,7 +41,7 @@ class JdkHttpConformanceTest : EngineHttpConformanceSuite() {
             )
         }
         engine.start() // non-blocking: binds and returns
-        awaitBound(port)
+        val port = checkNotNull(engine.boundPort)
         return object : RunningEngine {
             override val port: Int = port
             override fun close() { engine.shutdown() }

@@ -162,7 +162,7 @@ public class FileSystemEndpoints(
             ?: throw BadRequestException("You can't upload files to this reflection of the real file system.")
 
         try {
-            kotlinx.parseUploadUrl(it.externalUrl())!!.put(it.body!!)
+            kotlinx.acceptUpload(it.externalUrl(), it.body!!)!!
         } catch (e: Exception) {
             throw BadRequestException("Invalid file Upload URL", cause = e)
         }

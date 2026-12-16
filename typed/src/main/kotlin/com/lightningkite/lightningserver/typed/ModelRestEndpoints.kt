@@ -12,6 +12,7 @@ import com.lightningkite.lightningserver.typed.sdk.*
 import com.lightningkite.lightningserver.typed.sdk.SdkModule.Companion.defaultInfo
 import com.lightningkite.services.data.TextIndex
 import com.lightningkite.services.database.*
+import com.lightningkite.services.database.SecurityException
 import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.*
@@ -242,6 +243,9 @@ public class ModelRestEndpoints<USER : HasId<*>?, T : HasId<ID>, ID : Comparable
                         message = e.key?.titleCase()?.let { "$it already exists" } ?: "Already exists",
                         cause = e
                     )
+                } catch (_: SecurityException) {
+                    // Claude: the permission layer's message quotes the create rule, and debug responses print causes, so neither is passed on.
+                    throw ForbiddenException("Value was not posted as requested.")
                 }
             }
         )

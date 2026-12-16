@@ -40,11 +40,9 @@ public class GlobalUploadEndpoints(
     }
 
     public val basis: FileUploadBasis = path include FileUploadBasis(
-        files = files,
+        fileSystems = Runtime { listOf(files()) },
         database = database,
         fileScanner = fileScanner,
-        jailFilePath = jailFilePath,
-        filePath = filePath,
         expiration = expiration,
         foreignUrlHandling = foreignUrlHandling,
     )
@@ -67,7 +65,27 @@ public class GlobalUploadEndpoints(
             functionName = "getFileUploadUrl",
             description = "Upload a file to make a request later. Times out in $expiration.",
             errorCases = listOf(),
-            implementation = { _: Unit -> basis.prepare(folder = "") }
+            implementation = { _: Unit ->
+                basis.prepare(jail = files().root.then(jailFilePath), ready = files().root.then(filePath), folder = "")
+            }
+        )
+
+    /**
+     * GET handler to prepare a single-use upload. Returns a [SingleUseUploadTarget]: how to upload the
+     * file once, and the [UnverifiedUploadToken] to pass to [verify].
+     */
+    @OptIn(Unsafe::class) // SAFETY: authOptions is required above and the folder is the root.
+    public val singleUseUpload: ApiHttpHandler<PathSpec0, HasId<*>?, Unit, SingleUseUploadTarget> =
+        path.path("single-use").get bind ApiHttpHandler(
+            auth = authOptions,
+            summary = "Get Single-Use File Upload",
+            functionName = "getSingleUseUpload",
+            description = "Returns how to upload a file once - a method, URL and headers, all to be used exactly " +
+                "as given - and a token for a later request. Times out in $expiration.",
+            errorCases = listOf(),
+            implementation = { _: Unit ->
+                basis.prepareSingleUse(jail = files().root.then(jailFilePath), ready = files().root.then(filePath), folder = "")
+            }
         )
 
     /**

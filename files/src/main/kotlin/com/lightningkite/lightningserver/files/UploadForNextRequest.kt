@@ -27,4 +27,9 @@ public data class UploadForNextRequest(
     @Index val file: ServerFile,
     /** Expiration time after which the upload is considered invalid/garbage. */
     val expires: Instant,
+    /**
+     * On a jail file's row, the scanned copy that verify promoted it to, so a retried verify hands back
+     * the same file rather than making another.
+     */
+    val promotedTo: ServerFile? = null,
 ) : HasId<Uuid>

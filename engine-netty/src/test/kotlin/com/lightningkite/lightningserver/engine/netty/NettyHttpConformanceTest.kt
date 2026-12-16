@@ -17,13 +17,9 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Runs the shared cross-engine HTTP conformance suite against the Netty engine.
  * See [EngineHttpConformanceSuite] for the behaviors asserted.
- *
- * Netty caps request bodies via [NettyRuntimeSettings.maxAggregatedContentLength] (its HTTP
- * aggregator), not [EngineReliabilitySettings.maxBodySize] like the other engines, so the shared
- * [maxBodySize] is mapped onto that field here.
  */
 class NettyHttpConformanceTest : EngineHttpConformanceSuite() {
-    override fun startEngine(port: Int, maxBodySize: Long): RunningEngine {
+    override fun startEngine(maxBodySize: Long): RunningEngine {
         val engine = NettyEngine(conformanceDefinition())
         engine.settings.run {
             generalSettings.useDefault()
@@ -37,19 +33,21 @@ class NettyHttpConformanceTest : EngineHttpConformanceSuite() {
             applyConformanceAppDefaults()
             nettyRunConfig set NettyRuntimeSettings(
                 host = "127.0.0.1",
-                port = port,
-                maxAggregatedContentLength = maxBodySize.bytes,
+                port = 0,
                 // Keep per-test teardown fast; the default 25s drain otherwise leaves worker groups
                 // lingering across all nine tests and drags out the run.
-                reliability = EngineReliabilitySettings(shutdownDrainTimeout = 1.seconds),
+                reliability = EngineReliabilitySettings(
+                    maxBodySize = maxBodySize.bytes,
+                    shutdownDrainTimeout = 1.seconds,
+                ),
             )
         }
         // NettyEngine.start() blocks on the server channel's closeFuture().sync(), so it runs on a
         // daemon thread; shutdown() completes that future and unblocks the thread.
         val serverThread = thread(start = true, isDaemon = true) { engine.start() }
-        awaitBound(port)
+        val port = awaitPort { engine.boundAddress?.port }
         return object : RunningEngine {
-            override val port: Int = engine.boundAddress?.port ?: port
+            override val port: Int = port
             override fun close() {
                 engine.shutdown()
                 serverThread.interrupt()

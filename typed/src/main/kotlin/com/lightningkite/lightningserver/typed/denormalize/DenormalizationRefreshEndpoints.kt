@@ -53,11 +53,11 @@ public class DenormalizationRefreshEndpoints<USER : HasId<*>?, T : HasId<ID>, ID
 
     context(_: ServerRuntime)
     private suspend fun <Ref, Input : Ref?> refreshedFields(
-        calculations: List<Denormalization.Calculation<T, Ref, Input>>,
+        calculations: List<Denormalization.Calculation<T, Ref, Input, *>>,
         ref: Input,
         includeSnapshots: Boolean,
     ): Modification<T> = Modification.Chain(
-        calculations.filter { includeSnapshots || it.dependencies.isNotEmpty() }.map { it.calculation(ref) }
+        calculations.filter { includeSnapshots || it.dependencies.isNotEmpty() }.map { it.modification(ref) }
     )
 
     context(_: ServerRuntime)

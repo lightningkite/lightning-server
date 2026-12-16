@@ -10,18 +10,29 @@ import kotlinx.serialization.builtins.serializer
 /**
  * Client for a server's `UploadEndpoints` or `GlobalUploadEndpoints` module.
  *
- * To send a file: call [getFileUploadUrl], PUT the bytes to [UploadTarget.uploadUrl], pass
- * [UploadTarget.token] to [verifyUpload], then put the [ServerFile] it returns wherever a request
- * expects a file.
+ * To send a file: call [getSingleUseUpload], send the bytes as [SingleUseUploadTarget.upload] describes,
+ * pass [SingleUseUploadTarget.token] to [verifyUpload], then put the [ServerFile] it returns wherever a
+ * request expects a file.
  */
 @LiveVersion(LiveClientFileUploadEndpoints::class)
 public interface ClientFileUploadEndpoints {
     /**
      * Returns a URL to PUT a file to, and a token that refers to that file.
      *
+     * The URL can be reused until it expires, replacing the file even after it was verified and stored;
+     * prefer [getSingleUseUpload].
+     *
      * Both expire, usually within a day; upload and verify promptly.
      */
     public suspend fun getFileUploadUrl(): UploadTarget
+
+    /**
+     * Returns how to upload a file - method, URL and headers, all of which must be used as given - and a
+     * token that refers to that file. The upload works once, so the file can't be replaced afterwards.
+     *
+     * Both expire, usually within a day; upload and verify promptly.
+     */
+    public suspend fun getSingleUseUpload(): SingleUseUploadTarget
 
     /**
      * Scans the file [upload] refers to, and returns it as a [ServerFile] a later request can use.
@@ -47,6 +58,9 @@ public open class LiveClientFileUploadEndpoints(
 ) : ClientFileUploadEndpoints {
     override suspend fun getFileUploadUrl(): UploadTarget =
         fetcher(subpath, HttpMethod.GET, Unit.serializer(), Unit, UploadTarget.serializer())
+
+    override suspend fun getSingleUseUpload(): SingleUseUploadTarget =
+        fetcher("$subpath/single-use", HttpMethod.GET, Unit.serializer(), Unit, SingleUseUploadTarget.serializer())
 
     override suspend fun verifyUpload(upload: UnverifiedUploadToken): ServerFile =
         fetcher("$subpath/verify", HttpMethod.POST, UnverifiedUploadToken.serializer(), upload, DirectServerFileSerializer)

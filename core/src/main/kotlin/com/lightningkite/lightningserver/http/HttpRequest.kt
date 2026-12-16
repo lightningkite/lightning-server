@@ -33,7 +33,9 @@ import kotlinx.serialization.Transient
  * @property protocol The protocol used ("http" or "https")
  * @property sourceIp The originating IP address of the client
  * @property cache A cache for storing request-scoped data across interceptors
- * @property body The request body as TypedData, or null if no body
+ * @property body The request body as TypedData, or null if the client sent none. A request declaring
+ *   `Content-Length: 0` has an empty body, not a null one, and a body of unknown length can also turn
+ *   out to be empty; `takeUnlessEmpty` treats an empty body the same as no body.
  */
 @Serializable
 public data class HttpRequest<PATH : PathSpec>(
