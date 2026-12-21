@@ -126,18 +126,18 @@ class UploadEarlyScanningTest {
         database set Database.Settings()
     }) {
         val png = uploadEarly.endpoint.test(null, Unit)
-        files().jailed(uploadEarly.tokens().parseOrNull(png.token.raw)!!.key)
+        uploadEarly.tokens().parseOrNull(png.token.raw)!!.file
             .put(TypedData.text("not really a png", MediaType.Image.PNG))
         val unmapped = uploadEarly.endpoint.test(null, Unit)
-        files().jailed(uploadEarly.tokens().parseOrNull(unmapped.token.raw)!!.key)
+        uploadEarly.tokens().parseOrNull(unmapped.token.raw)!!.file
             .put(TypedData.text("?", MediaType("application/x-made-up")))
 
-        val pngKey = uploadEarly.tokens().parseOrNull(uploadEarly.verify.test(null, png.token).location)!!.key
-        val unmappedKey = uploadEarly.tokens().parseOrNull(uploadEarly.verify.test(null, unmapped.token).location)!!.key
+        val pngFile = assertIs<UploadToken.Scanned>(uploadEarly.tokens().parseOrNull(uploadEarly.verify.test(null, png.token).location)).file
+        val unmappedFile = assertIs<UploadToken.Scanned>(uploadEarly.tokens().parseOrNull(uploadEarly.verify.test(null, unmapped.token).location)).file
 
-        assertTrue(pngKey.endsWith(".png"), pngKey)
-        assertTrue(unmappedKey.endsWith(".file"), unmappedKey)
-        assertEquals(MediaType.Image.PNG, files().promoted(pngKey).head()!!.type)
+        assertTrue(pngFile.name.endsWith(".png"), pngFile.name)
+        assertTrue(unmappedFile.name.endsWith(".file"), unmappedFile.name)
+        assertEquals(MediaType.Image.PNG, pngFile.head()!!.type)
     }
 
     /**

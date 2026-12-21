@@ -109,16 +109,4 @@ public class GlobalUploadEndpoints(
 
     /** Daily cleanup of expired uploads; see [FileUploadBasis.cleanupSchedule]. */
     public val cleanupSchedule: ScheduledTask get() = basis.cleanupSchedule
-
-    @Deprecated("Use a Runtime ForeignUrlHandling")
-    public constructor(
-        files: Runtime<ExternalFileSystem>,
-        database: Runtime<Database>,
-        fileScanner: Runtime<List<FileScanner>>,
-        jailFilePath: String = "upload-jail",
-        filePath: String = "uploaded",
-        expiration: Duration = 1.days,
-        authOptions: AuthRequirement<*> = noAuth,
-        foreignUrlHandling: ForeignUrlHandling,
-    ) : this(files, database, fileScanner, jailFilePath, filePath, expiration, authOptions, Runtime.Constant(foreignUrlHandling))
 }

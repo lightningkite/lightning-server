@@ -69,12 +69,12 @@ public class FileUploadBasis(
     public val database: Runtime<Database>,
     public val fileScanner: Runtime<List<FileScanner>>,
     public val expiration: Duration = 1.days,
-    public val foreignUrlHandling: ForeignUrlHandling = ForeignUrlHandling.ERROR,
+    public val foreignUrlHandling: Runtime<ForeignUrlHandling> = Runtime.Constant(ForeignUrlHandling.ERROR),
 ) : ServerBuilder() {
 
     @Deprecated(
         "Pass the file systems here and give each UploadEndpoints its own jail and ready locations.",
-        ReplaceWith("FileUploadBasis(Runtime { listOf(files()) }, database, fileScanner, expiration, foreignUrlHandling)"),
+        ReplaceWith("FileUploadBasis(Runtime { listOf(files()) }, database, fileScanner, expiration, Runtime.Constant(foreignUrlHandling))"),
     )
     public constructor(
         files: Runtime<ExternalFileSystem>,
@@ -84,7 +84,7 @@ public class FileUploadBasis(
         filePath: String = "uploaded",
         expiration: Duration = 1.days,
         foreignUrlHandling: ForeignUrlHandling = ForeignUrlHandling.ERROR,
-    ) : this(Runtime { listOf(files()) }, database, fileScanner, expiration, foreignUrlHandling) {
+    ) : this(Runtime { listOf(files()) }, database, fileScanner, expiration, Runtime.Constant(foreignUrlHandling)) {
         legacyJail = Runtime { files().root.then(jailFilePath) }
         legacyReady = Runtime { files().root.then(filePath) }
     }
@@ -122,7 +122,7 @@ public class FileUploadBasis(
         val table = uploadForNextRequestTable()
         ExternalServerFileSerializer(
             fileSystems = fileSystems(),
-            foreignUrlHandling = foreignUrlHandling,
+            foreignUrlHandling = foreignUrlHandling(),
             resolveUpload = { raw ->
                 when (val token = tokens.parseOrNull(raw)) {
                     null -> null
@@ -260,6 +260,9 @@ public class FileUploadBasis(
      * Scans the file [upload] names and promotes it to the ready folder chosen when it was prepared, for
      * building custom verify endpoints.
      *
+     * The promoted file's extension matches the content type the client uploaded with, or is `.file` when
+     * that type has no known extension.
+     *
      * The returned [ServerFile]'s location is the scanned token, not a URL, so it **must** be encoded with
      * [DirectServerFileSerializer], e.g. as the `outputType` of an `explicitApiHttpHandler`. The contextual
      * serializer would send a signed URL instead: the client could use it, but the server never claims
@@ -298,7 +301,7 @@ public class FileUploadBasis(
             UploadForNextRequest(expires = now().plus(expiration), file = file.serverFile)
         )
 
-        if (parsed.file.head() == null) throw BadRequestException("Nothing has been uploaded for this token yet.")
+        val uploaded = parsed.file.head() ?: throw BadRequestException("Nothing has been uploaded for this token yet.")
 
         // The scan must cover bytes no client can change afterwards, since those are what get promoted.
         // A single-use upload can't change once it appears (ExternalFileSystem.uploadRequest's contract),
@@ -323,7 +326,9 @@ public class FileUploadBasis(
         }
 
         // A fresh server-chosen name, so nothing the client can write ever aliases a certified file.
-        val safe = parsed.promoteTo.then(newName())
+        // MediaType.extension returns "unknown" for types it has no mapping for.
+        val extension = uploaded.type.extension.takeUnless { it == "unknown" } ?: "file"
+        val safe = parsed.promoteTo.then("${Uuid.random()}.$extension")
         track(safe)
         scanned.copyTo(safe)
         // Two verifies racing can both get here; each returns its own valid file, and the last
@@ -338,14 +343,6 @@ public class FileUploadBasis(
         // promoted row's, so the token cannot outlive its file's row.
         return ServerFile(tokens().sign(UploadToken.Scanned(safe), jailRow.expires))
     }
-
-    /**
-     * Count my arms on the oracle you shake.
-     * I sign my escapes with ink in my wake.
-     * With no bones to stop me, a keyhole's a door,
-     * and I dress like the dollars you'd spend at the store.
-     * What am I?
-     * */
 
     /**
      * Daily cleanup of expired uploads. Removes database entries and attempts to delete the associated file.
