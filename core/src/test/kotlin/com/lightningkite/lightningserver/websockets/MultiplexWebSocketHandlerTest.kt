@@ -75,6 +75,15 @@ class MultiplexWebSocketHandlerTest {
             disconnect = { disconnected.add("/updates-on-broadcast") }
         )
         val disconnected = ArrayList<String>()
+        val mirrorRecordsDisconnect = path.path("mirror-records-disconnect") bind WebSocketHandler(
+            storageSerializer = Unit.serializer(),
+            willConnect = { Unit },
+            didConnect = { subscribe(broadcast) },
+            topicHandlers = {
+                broadcast bind { send(WebSocketFrame(it.value)) }
+            },
+            disconnect = { disconnected.add("/mirror-records-disconnect") }
+        )
         val failsToDisconnect = path.path("fails-to-disconnect") bind WebSocketHandler(
             storageSerializer = Unit.serializer(),
             willConnect = { Unit },
@@ -265,11 +274,12 @@ class MultiplexWebSocketHandlerTest {
     // it ended would look healthy to a client that missed something, so the engine has to end the socket.
     @Test
     fun delivery_fails_if_the_client_cannot_be_told_that_a_channel_ended() = runBlocking {
+        TestServer.disconnected.clear()
         TestServer.test(settings = {}) {
             val mux = TestServer.multiplex.test()
             val json = engine.externalSerialization.json
-            for (channel in listOf("slow", "fine")) {
-                val start = MultiplexMessage(channel = channel, path = "/mirror", start = true)
+            for ((channel, path) in listOf("slow" to "/mirror-records-disconnect", "fine" to "/mirror")) {
+                val start = MultiplexMessage(channel = channel, path = path, start = true)
                 mux.send(WebSocketFrame.Text(json.encodeToString(MultiplexMessage.serializer(), start)))
             }
             val received = ArrayList<MultiplexMessage>()
@@ -288,6 +298,9 @@ class MultiplexWebSocketHandlerTest {
                 }
             }
             assertEquals(listOf("fine" to "hello"), received.map { it.channel to it.data })
+
+            mux.close() // as the engine now does
+            assertEquals(listOf("/mirror-records-disconnect"), TestServer.disconnected, "each channel disconnects once")
         }
     }
 

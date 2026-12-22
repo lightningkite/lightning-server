@@ -337,7 +337,7 @@ public class MultiplexWebSocketHandler() : WebSocketHandler<PathSpec0, Multiplex
         connection: WebSocketConnection<PathSpec0, MultiplexWebSocketHandlerState>,
         topic: WebSocketSubscriptionMessage<*, *>,
     ) {
-        var endNotSent: Exception? = null
+        val endNotSent = HashMap<String, Exception>()
         for (channel in connection.currentState.map.keys) {
             // Handling the message on an earlier channel can end this one.
             val info = connection.currentState.map[channel] ?: continue
@@ -352,25 +352,30 @@ public class MultiplexWebSocketHandler() : WebSocketHandler<PathSpec0, Multiplex
                 currentCoroutineContext().ensureActive()
                 // On AWS this throws if the whole socket is gone: its channels were already told, so stop here.
                 if (channel !in connection.repullState().map) continue
-                val virtual = VirtualConnection(
-                    connection,
-                    channel,
-                    channelHandler,
-                    internalSerialization = serverRuntime.internalSerialization,
-                    physicalSocketClosing = false,
-                )
+                var virtual: VirtualConnection<Any?>? = null
                 try {
+                    virtual = VirtualConnection(
+                        connection,
+                        channel,
+                        channelHandler,
+                        internalSerialization = serverRuntime.internalSerialization,
+                        physicalSocketClosing = false,
+                    )
                     channelHandler.disconnectAndClose(virtual, WebSocketClose.exceptional(e))
                     virtual.finalize()
                 } catch (closeFailure: Exception) {
                     currentCoroutineContext().ensureActive()
                     serverRuntime.logger.error(closeFailure) { "Multiplex channel $channel failed to close" }
-                    if (!virtual.clientKnowsItEnded) endNotSent = closeFailure
+                    if (virtual?.clientKnowsItEnded != true) endNotSent[channel] = closeFailure
                 }
             }
         }
-        // That client would go on trusting a channel that missed a message, so make the engine end the whole socket.
-        endNotSent?.let { throw it }
+        if (endNotSent.isNotEmpty()) {
+            // Already disconnected, so the socket's own disconnect must not find them.
+            connection.updateStateImmediately { it.copy(map = it.map - endNotSent.keys) }
+            // The client would go on trusting channels that missed a message, so let the engine end the whole socket.
+            throw endNotSent.values.first()
+        }
     }
 
     @OverrideOnly
