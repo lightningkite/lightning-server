@@ -71,6 +71,26 @@ class ScheduleCoordinationTest {
         }
     }
 
+    @Test
+    fun instances_sharing_a_cache_run_a_short_tick_once() {
+        val server = HourlyServer()
+        lateinit var shared: Cache
+        val first = TestEngine(server.build()) { context -> MapCache("test", context).also { shared = it } }
+        val second = TestEngine(server.build()) { SlowToLockCache(shared) }
+        runBlocking { first.cache.set<Long>(first.nextRunKey, System.currentTimeMillis() + 300) }
+
+        first.startSchedulesForTest()
+        second.startSchedulesForTest()
+        try {
+            assertTrue(waitUntil { server.runs.get() > 0 }, "the tick never ran")
+            Thread.sleep(1_500)
+            assertEquals(1, server.runs.get(), "one tick must run on one instance only")
+        } finally {
+            first.shutdownForTest()
+            second.shutdownForTest()
+        }
+    }
+
     /** Fails the first read. */
     private class FirstReadFailsCache(private val basis: Cache) : Cache by basis {
         private val failed = AtomicBoolean(false)

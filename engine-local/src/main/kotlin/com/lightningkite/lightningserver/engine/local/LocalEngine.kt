@@ -260,9 +260,12 @@ public abstract class LocalEngine(server: ServerDefinition) : EngineBase(server)
                         .nextRunAfter(maxOf(clock.now(), Instant.fromEpochMilliseconds(upcomingRun)))
                         .toEpochMilliseconds()
                     val lockAcquired = instrument("schedule.tick $name", TelemetryAttributes { put(scheduleNameKey, name) }) {
-                        if (cache.setIfNotExists("$name-lock", true)) {
-                            cache.set("$name-lock", true, scheduleLockTtl)
+                        if (cache.setIfNotExists("$name-lock", true, scheduleLockTtl)) {
                             try {
+                                // An instance that gets the lock just after another finished this tick must not repeat it.
+                                val storedRun = cache.get<Long>("$name-nextRun")
+                                if (storedRun != null && storedRun != upcomingRun) return@instrument true
+
                                 logger.debug { "Running Schedule: $name" }
                                 try {
                                     it.executeWithMetrics()
