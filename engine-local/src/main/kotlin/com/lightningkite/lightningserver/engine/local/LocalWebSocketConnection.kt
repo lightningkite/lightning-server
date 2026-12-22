@@ -10,12 +10,16 @@ import com.lightningkite.lightningserver.runtime.ServerRuntime
 import com.lightningkite.lightningserver.runtime.messageFromSubscriptionAsRoot
 import com.lightningkite.lightningserver.websockets.*
 import com.lightningkite.services.pubsub.PubSubChannel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /**
  * A webSocket connection held open in this process, backed by pub/sub for topic subscriptions.
@@ -49,7 +53,22 @@ public abstract class LocalWebSocketConnection<PATH : PathSpec, STORAGE>(
         modification(currentState).also { currentState = it }
     }
 
-    private val subscriptions = ConcurrentHashMap<WebSocketSubscriptionRequest<*, *>, Job>()
+    /** Also a context element, so that [end] can tell when the subscription's own message handler is calling it. */
+    private class Subscription : AbstractCoroutineContextElement(Subscription) {
+        companion object Key : CoroutineContext.Key<Subscription>
+
+        lateinit var job: Job
+
+        @Volatile
+        var endAfterMessage = false
+
+        suspend fun end() {
+            if (currentCoroutineContext()[Key] === this) endAfterMessage = true
+            else job.cancel()
+        }
+    }
+
+    private val subscriptions = ConcurrentHashMap<WebSocketSubscriptionRequest<*, *>, Subscription>()
 
     /** The topic subscriptions this connection currently holds. */
     public val activeSubscriptions: Set<WebSocketSubscriptionRequest<*, *>> get() = subscriptions.keys.toSet()
@@ -58,9 +77,10 @@ public abstract class LocalWebSocketConnection<PATH : PathSpec, STORAGE>(
     override suspend fun subscribe(topic: WebSocketSubscriptionRequest<*, *>) {
         @Suppress("UNCHECKED_CAST")
         topic as WebSocketSubscriptionRequest<*, Any?>
-        subscriptions.remove(topic)?.cancel()
+        subscriptions.remove(topic)?.end()
+        val subscription = Subscription()
         // Undispatched, so collecting has begun when this returns and a message published next isn't missed.
-        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        subscription.job = scope.launch(subscription, CoroutineStart.UNDISPATCHED) {
             pubSub(topic).collect { value ->
                 // Each delivery is caused by the published message, not by whatever called subscribe(), so it
                 // runs as a root.
@@ -68,15 +88,16 @@ public abstract class LocalWebSocketConnection<PATH : PathSpec, STORAGE>(
                     this@LocalWebSocketConnection,
                     WebSocketSubscriptionMessage(topic, value),
                 )
+                if (subscription.endAfterMessage) throw CancellationException("The message handler unsubscribed")
             }
             yield()
         }
         // Not empty if another coroutine subscribed to the same topic since the removal above.
-        subscriptions.put(topic, job)?.cancel()
+        subscriptions.put(topic, subscription)?.end()
     }
 
     context(server: ServerRuntime)
     override suspend fun unsubscribe(topic: WebSocketSubscriptionRequest<*, *>) {
-        subscriptions.remove(topic)?.cancel()
+        subscriptions.remove(topic)?.end()
     }
 }

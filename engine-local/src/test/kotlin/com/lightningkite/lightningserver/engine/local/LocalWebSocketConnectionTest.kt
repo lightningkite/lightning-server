@@ -27,10 +27,24 @@ class LocalWebSocketConnectionTest {
             willConnect = { 0 },
             topicHandlers = { topic bind { received += it.value } },
         )
+        val leavesAfterOne = path.path("leaves-after-one") bind WebSocketHandler<PathSpec0, Int>(
+            willConnect = { 0 },
+            topicHandlers = {
+                topic bind {
+                    unsubscribe(topic)
+                    delay(1)
+                    received += it.value
+                }
+            },
+        )
     }
 
-    private class TestConnection(scope: CoroutineScope, channel: PubSubChannel<Any?>, request: WebSocketConnectRequest<PathSpec0>) :
-        LocalWebSocketConnection<PathSpec0, Int>(0, request, TestServer.socket, scope, { channel }) {
+    private class TestConnection(
+        scope: CoroutineScope,
+        channel: PubSubChannel<Any?>,
+        request: WebSocketConnectRequest<PathSpec0>,
+        handler: WebSocketHandler<PathSpec0, Int> = TestServer.socket,
+    ) : LocalWebSocketConnection<PathSpec0, Int>(0, request, handler, scope, { channel }) {
         context(server: ServerRuntime)
         override suspend fun send(frame: WebSocketFrame) = Unit
 
@@ -77,6 +91,28 @@ class LocalWebSocketConnectionTest {
                 connection.unsubscribe(TestServer.topic.request())
             }
             assertEquals(listOf("right away"), TestServer.received.toList())
+        }
+    }
+
+    // Unsubscribing used to cancel the coroutine the handler itself runs on.
+    @Test
+    fun handler_that_unsubscribes_finishes_its_message_and_gets_no_more() = runBlocking {
+        TestServer.test(settings = {}) {
+            TestServer.received.clear()
+            val request = TestServer.leavesAfterOne.test().request
+            @Suppress("UNCHECKED_CAST")
+            val channel = LocalPubSub("test", engine).string("topic") as PubSubChannel<Any?>
+            val subscriptions = CoroutineScope(Dispatchers.Default)
+            val connection = TestConnection(subscriptions, channel, request, TestServer.leavesAfterOne)
+            execute {
+                connection.subscribe(TestServer.topic.request())
+                channel.emit("first")
+                channel.emit("second")
+            }
+            val ended = withTimeoutOrNull(5_000) { subscriptions.coroutineContext.job.children.toList().joinAll() }
+            assertEquals(Unit, ended, "the subscription is still running")
+            assertEquals(listOf("first"), TestServer.received.toList())
+            subscriptions.cancel()
         }
     }
 
