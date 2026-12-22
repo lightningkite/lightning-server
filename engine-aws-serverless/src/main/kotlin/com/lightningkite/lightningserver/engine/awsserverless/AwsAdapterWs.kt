@@ -263,48 +263,52 @@ internal class AwsAdapterWs(val root: AwsAdapter) {
                 // TODO: could retrieve more states at once?
                 val states = webSocketDynamo.states(ids)
                 for (socketId in ids) {
-                    // Handled per socket, so one previous-schema row cannot cost the rest of the batch
-                    // its push.  Reading these rows as a group used to throw on the first legacy one and
-                    // abandon the whole page, healthy sockets included.
-                    val s = when (val row = states.getValue(socketId)) {
-                        SocketRow.Absent -> continue
-                        is SocketRow.Legacy -> {
-                            webSocketClose(socketId, WebSocketClose.GOING_AWAY)
-                            webSocketDynamo.clean(socketId)
-                            continue
-                        }
-
-                        is SocketRow.Current -> row
-                    }
                     try {
-                        @Suppress("UNCHECKED_CAST")
-                        withMid<PathSpec, Any?, Unit>(
-                            p.pathSpec,
-                            s.connectRequest as WebSocketConnectRequest<PathSpec>,
-                            h,
-                            socketId,
-                            AnonType(s.state)
-                        ) { mid ->
-                            with(root) {
-                                h.messageFromSubscriptionAsRoot(
-                                    mid,
-                                    // SAFETY: webSocketTopics is keyed by each topic's own location, so the match
-                                    // arguments were decoded by that topic's PathSpec serializers
-                                    @OptIn(Unsafe::class)
-                                    WebSocketSubscriptionMessage.fromRawPathArguments(
-                                        fullTopicMatch.value,
-                                        fullTopicMatch.path.rawPathArguments,
-                                        fullValue
-                                    )
-                                )
+                        // Handled per socket, so one previous-schema row cannot cost the rest of the batch
+                        // its push.  Reading these rows as a group used to throw on the first legacy one and
+                        // abandon the whole page, healthy sockets included.
+                        val s = when (val row = states.getValue(socketId)) {
+                            SocketRow.Absent -> continue
+                            is SocketRow.Legacy -> {
+                                webSocketClose(socketId, WebSocketClose.GOING_AWAY)
+                                webSocketDynamo.clean(socketId)
+                                continue
                             }
+
+                            is SocketRow.Current -> row
                         }
-                    } catch (e: WebSocketStateGoneException) {
-                        root.logger.debug { "Socket $socketId disconnected while delivering topic '${event.topic}'; skipping." }
+                        try {
+                            @Suppress("UNCHECKED_CAST")
+                            withMid<PathSpec, Any?, Unit>(
+                                p.pathSpec,
+                                s.connectRequest as WebSocketConnectRequest<PathSpec>,
+                                h,
+                                socketId,
+                                AnonType(s.state)
+                            ) { mid ->
+                                with(root) {
+                                    h.messageFromSubscriptionAsRoot(
+                                        mid,
+                                        // SAFETY: webSocketTopics is keyed by each topic's own location, so the match
+                                        // arguments were decoded by that topic's PathSpec serializers
+                                        @OptIn(Unsafe::class)
+                                        WebSocketSubscriptionMessage.fromRawPathArguments(
+                                            fullTopicMatch.value,
+                                            fullTopicMatch.path.rawPathArguments,
+                                            fullValue
+                                        )
+                                    )
+                                }
+                            }
+                        } catch (e: WebSocketStateGoneException) {
+                            root.logger.debug { "Socket $socketId disconnected while delivering topic '${event.topic}'; skipping." }
+                        } catch (e: Exception) {
+                            // Suppress, already reported inside *Tracked
+                            root.logger.error(e) { "Closing socket $socketId because subscription message from topic '${p.pathSpec}' failed to process." }
+                            webSocketClose(socketId, WebSocketClose(WebSocketClose.Code.INTERNAL_ERROR, null, e))
+                        }
                     } catch (e: Exception) {
-                        // Suppress, already reported inside *Tracked
-                        root.logger.error(e) { "Closing socket $socketId because subscription message from topic '${p.pathSpec}' failed to process." }
-                        webSocketClose(socketId, WebSocketClose(WebSocketClose.Code.INTERNAL_ERROR, null, e))
+                        root.logger.error(e) { "Could not close socket $socketId; continuing with the other subscribers of topic '${event.topic}'." }
                     }
                 }
             } catch (e: Exception) {

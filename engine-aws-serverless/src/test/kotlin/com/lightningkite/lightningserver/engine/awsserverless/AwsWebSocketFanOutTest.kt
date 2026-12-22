@@ -106,4 +106,13 @@ class AwsWebSocketFanOutTest {
         adapter.publish()
         assertEquals(sockets, adapter.closed)
     }
+
+    @Test
+    fun a_socket_that_fails_to_close_does_not_stop_the_rest() {
+        val sockets = listOf("a", "b", "c")
+        val adapter = FanOutAdapter(SampleServer.build(), FakeDynamo(sockets))
+        adapter.failsToClose += "a"
+        adapter.publish()
+        assertEquals(listOf("b", "c"), adapter.closed)
+    }
 }
