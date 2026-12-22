@@ -41,7 +41,7 @@ public class TooManyAttemptsException(message: String) : BadRequestException(mes
  *
  * The first block lasts [blocked], and each further time the limit is hit the block doubles, up to [maxBlocked]. The strike level is remembered for much longer than any block, so an attacker returning after a block lapses gets a longer one. A successful [action] clears the attempt counter and the strike level.
  *
- * An attempt counts from the moment it starts, so attempts still running take up room under [count] too. A cancelled attempt counts as failed.
+ * An attempt counts from the moment it starts, so attempts still running take up room under [count] too. A cancelled attempt counts as failed. Returning out of [action] counts as success, so throw to report a failure.
  *
  * @param cacheKey The key to rate limit actions against.
  * @param count The number of attempts allowed in the [expires] time frame.
@@ -80,8 +80,7 @@ public suspend inline fun <R> Cache.constrainAttemptRate(
         this.remove(levelKey)
     }
 
-    // The attempt is counted before it runs, so attempts made at the same time can't all see room under the limit.
-    if (failedAttempts >= count || this.add(cacheKey, 1, baseBlockDuration) > count) {
+    if (failedAttempts >= count) {
         // Each repeat violation doubles the block: strike level 0 -> baseBlockDuration, level 1 -> x2,
         // level 2 -> x4, and so on, capped at maxBlockDuration.
         val strikeLevel = (this.get<Int>(levelKey) ?: 0).coerceAtMost(20) // avoid overflow to Duration.INFINITE
@@ -94,6 +93,11 @@ public suspend inline fun <R> Cache.constrainAttemptRate(
         this.add(cacheKey, 1, blockDuration)
         throw TooManyAttemptsException("Too many attempts; please wait ${blockDuration.inWholeMinutes} minutes.")
     }
+
+    // The attempt is counted before it runs, so attempts made at the same time can't all see room under the limit.
+    // Going over it here isn't a strike: the attempts in the way may yet succeed.
+    if (this.add(cacheKey, 1, baseBlockDuration) > count)
+        throw TooManyAttemptsException("Too many attempts at the same time; please try again.")
 
     var failed = false
     try {
@@ -108,7 +112,7 @@ public suspend inline fun <R> Cache.constrainAttemptRate(
         if (!failed) {
             remove(cacheKey)
             // this technically is "incorrect", if user has failedAttempts=0 but level=5 because of above comment this won't reset level,
-            // I think it's a worthwhile trade-off to make the happy path faster while maintaining security, this is just unforgiving
+            // I think it's a worthwhile trade-off to save a cache write while maintaining security, this is just unforgiving
             if (failedAttempts != 0) remove(levelKey)
         }
     }

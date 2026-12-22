@@ -13,6 +13,7 @@ import com.lightningkite.lightningserver.runtime.test.test
 import com.lightningkite.lightningserver.serialization.registerBasicMediaTypeCoders
 import com.lightningkite.lightningserver.sessions.proofs.extensions.constrainAttemptRate
 import com.lightningkite.services.cache.Cache
+import com.lightningkite.services.cache.get
 import com.lightningkite.services.withClock
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
@@ -189,6 +190,25 @@ class ConstrainAttemptRateTest {
                 }
             }
             assertEquals(5, ran.get())
+        }
+    }
+
+    @Test
+    fun `successful attempts made at the same time leave no block or strike`() = runBlocking {
+        TestServer.test({}) {
+            execute {
+                coroutineScope {
+                    repeat(30) {
+                        launch {
+                            runCatching {
+                                TestServer.cache().constrainAttemptRate("successes", count = 5) { delay(100) }
+                            }
+                        }
+                    }
+                }
+                assertEquals("ran", TestServer.cache().constrainAttemptRate("successes", count = 5) { "ran" })
+                assertEquals(null, TestServer.cache().get<Int>("successes-level"))
+            }
         }
     }
 
