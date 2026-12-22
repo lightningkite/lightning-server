@@ -295,8 +295,13 @@ private suspend fun <PATH : PathSpec> ServerRuntime.routeHttpRequest(req: HttpRe
                 val altPath = "/" + altSlashEndpoint.pathSegments
                 // Browsers read a Location starting with two slashes as another host.
                 if (altSlashEndpoint.tryResolve() != null && !altPath.startsWith("//"))
-                    // Existing percent signs are kept, since an engine may pass the path still encoded.
-                    HttpResponse.pathMoved(to = URI(null, null, altPath, null).toASCIIString().replace("%25", "%"))
+                    HttpResponse.pathMoved(
+                        to = URI(null, null, altPath, null).toASCIIString()
+                            // Percent signs are kept, since an engine may pass the path still encoded.
+                            .replace("%25", "%")
+                            // A header value ends at a semicolon.
+                            .replace(";", "%3B")
+                    )
                 else
                     throw notFound
             } else throw notFound
