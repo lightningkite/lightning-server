@@ -348,4 +348,12 @@ class CronTest {
         assertFailsWith<IllegalArgumentException> { CronDayOfWeek(DayOfWeek.MONDAY, last = true, recurrence = 1) }
     }
 
+    @Test
+    fun testSkippingMonthsStartsAtTheFirstTimeOfTheDay() {
+        val everyMinuteInJanuary = CronPattern(months = listOf(Month.JANUARY))
+        assertEquals(LocalDateTime(2025, 1, 1, 0, 0), LocalDateTime(2024, 7, 15, 10, 20) + everyMinuteInJanuary)
+
+        val twiceADayInJanuary = CronPattern(minutes = listOf(0), hours = listOf(3, 10), months = listOf(Month.JANUARY))
+        assertEquals(LocalDateTime(2025, 1, 1, 3, 0), LocalDateTime(2024, 7, 15, 9, 0) + twiceADayInJanuary)
+    }
 }

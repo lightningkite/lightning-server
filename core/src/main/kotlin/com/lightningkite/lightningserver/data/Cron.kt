@@ -293,6 +293,8 @@ private fun LocalDateTime.makeValid(pattern: CronPattern): LocalDateTime {
 
     while (true) {
         if (month.number !in pattern.months) {
+            minute = pattern.minutes.first()
+            hour = pattern.hours.first()
             val it = pattern.months.firstOrNull { it > month.number }
             if (it != null) {
                 month = Month(it)
