@@ -41,6 +41,8 @@ public class TooManyAttemptsException(message: String) : BadRequestException(mes
  *
  * The first block lasts [blocked], and each further time the limit is hit the block doubles, up to [maxBlocked]. The strike level is remembered for much longer than any block, so an attacker returning after a block lapses gets a longer one. A successful [action] clears the attempt counter and the strike level.
  *
+ * An attempt counts from the moment it starts, so attempts still running take up room under [count] too. A cancelled attempt counts as failed.
+ *
  * @param cacheKey The key to rate limit actions against.
  * @param count The number of attempts allowed in the [expires] time frame.
  * @param expires The time frame for allowed attempts, which starts on the first attempt.
@@ -78,7 +80,8 @@ public suspend inline fun <R> Cache.constrainAttemptRate(
         this.remove(levelKey)
     }
 
-    if (failedAttempts >= count) {
+    // The attempt is counted before it runs, so attempts made at the same time can't all see room under the limit.
+    if (failedAttempts >= count || this.add(cacheKey, 1, baseBlockDuration) > count) {
         // Each repeat violation doubles the block: strike level 0 -> baseBlockDuration, level 1 -> x2,
         // level 2 -> x4, and so on, capped at maxBlockDuration.
         val strikeLevel = (this.get<Int>(levelKey) ?: 0).coerceAtMost(20) // avoid overflow to Duration.INFINITE
@@ -92,19 +95,21 @@ public suspend inline fun <R> Cache.constrainAttemptRate(
         throw TooManyAttemptsException("Too many attempts; please wait ${blockDuration.inWholeMinutes} minutes.")
     }
 
-    return try {
-        val result = action()
-        if (failedAttempts != 0) {
-            // this technically is "incorrect", if user has failedAttempts=0 but level=5 because of above comment this won't reset level,
-            // I think it's a worthwhile trade-off to make the happy path faster while maintaining security, this is just unforgiving
-            remove(cacheKey)
-            remove(levelKey)
-        }
-        result
+    var failed = false
+    try {
+        return action()
     } catch (e: Throwable) {
+        failed = true
         if (e is CancellationException) throw e
-        this.add(cacheKey, 1, baseBlockDuration)
         delay(minFailureDuration - started.elapsedNow())
         throw e
+    } finally {
+        // In a finally because a `return` inside the inlined action skips everything after the call.
+        if (!failed) {
+            remove(cacheKey)
+            // this technically is "incorrect", if user has failedAttempts=0 but level=5 because of above comment this won't reset level,
+            // I think it's a worthwhile trade-off to make the happy path faster while maintaining security, this is just unforgiving
+            if (failedAttempts != 0) remove(levelKey)
+        }
     }
 }

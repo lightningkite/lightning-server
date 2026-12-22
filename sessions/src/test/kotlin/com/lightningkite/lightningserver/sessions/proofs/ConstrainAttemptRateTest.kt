@@ -1,6 +1,10 @@
 // by Claude
 package com.lightningkite.lightningserver.sessions.proofs
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
+import java.util.concurrent.atomic.AtomicInteger
 import com.lightningkite.lightningserver.BadRequestException
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
 import com.lightningkite.lightningserver.runtime.ServerRuntime
@@ -161,6 +165,43 @@ class ConstrainAttemptRateTest {
                 assertTrue(messages[0].contains("10 minutes"), "First block should be 10 minutes, got: ${messages[0]}")
                 assertTrue(messages[1].contains("20 minutes"), "Second block should be 20 minutes, got: ${messages[1]}")
                 assertTrue(messages[2].contains("25 minutes"), "Third block should be capped at 25 minutes, got: ${messages[2]}")
+            }
+        }
+    }
+
+    @Test
+    fun `attempts made at the same time share the limit`() = runBlocking {
+        TestServer.test({}) {
+            val ran = AtomicInteger()
+            execute {
+                coroutineScope {
+                    repeat(50) {
+                        launch {
+                            runCatching {
+                                TestServer.cache().constrainAttemptRate("together", count = 5, minFailureDuration = 0.seconds) {
+                                    ran.incrementAndGet()
+                                    delay(100)
+                                    throw IllegalStateException("simulated failure")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            assertEquals(5, ran.get())
+        }
+    }
+
+    context(server: ServerRuntime)
+    private suspend fun Cache.returnFromAction(key: String): String {
+        constrainAttemptRate(key, count = 3, minFailureDuration = 0.seconds) { return "returned" }
+    }
+
+    @Test
+    fun `returning out of the action counts as success`() = runBlocking {
+        TestServer.test({}) {
+            repeat(10) {
+                assertEquals("returned", execute { TestServer.cache().returnFromAction("return") })
             }
         }
     }
