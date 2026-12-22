@@ -207,4 +207,35 @@ class AuthenticationCacheKeyTest {
             }
         }
     }
+
+    @Test
+    fun `masquerade fetches its own subject and uses the canonical id`() = runBlocking {
+        val adminId = Uuid.random()
+        val targetId = Uuid.random()
+        object : ServerBuilder() {
+            init {
+                register(MasqueradeTarget)
+                authReaders.register(Authentication.Reader {
+                    Authentication(MasqueradeTarget, adminId, sessionId = null, sessionIssuedAt = Clock.System.now())
+                        .also { it.fetch() }
+                })
+            }
+        }.test({}) {
+            execute {
+                val masked = Authentication.CacheKey.calculate(
+                    HttpRequest<PathSpec>(
+                        path = RawHttpEndpoint(asString = "/", method = HttpMethod.GET),
+                        queryParameters = QueryParameters.EMPTY,
+                        headers = HttpHeaders { add(HttpHeader.XMasquerade, "${MasqueradeTarget.name}/${targetId.toString().uppercase()}") },
+                        domain = "example.com",
+                        protocol = "https",
+                        sourceIp = "local",
+                    )
+                )!!
+
+                assertEquals(targetId, (masked.fetch() as MasqueradeTarget)._id)
+                assertEquals(targetId.toString(), masked.rawId)
+            }
+        }
+    }
 }

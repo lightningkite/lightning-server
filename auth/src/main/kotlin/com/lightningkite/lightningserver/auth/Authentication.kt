@@ -363,7 +363,7 @@ public data class Authentication<SUBJECT : HasId<*>> private constructor(
             val mask = Authentication.fromRawParts(
                 principalType = principal,
                 id = id,
-                rawId = idString,
+                rawId = server.internalSerialization.stringArrayFormat.encodeToString(principal.idSerializer as KSerializer<Any?>, id),
                 sessionId = null,
                 // Masquerading is not re-authenticating; maxAge must still see the original time.
                 sessionIssuedAt = this.sessionIssuedAt,
@@ -371,7 +371,8 @@ public data class Authentication<SUBJECT : HasId<*>> private constructor(
                 expiration = this.expiration,
                 scopes = this.scopes,
                 fromMasquerade = this,
-                cache = this.cache as SerializableCache<Authentication<HasId<*>>>,
+                // Not this one's cache: it holds the original subject and values calculated from it.
+                cache = null,
                 audience = this.audience,
             )
 
