@@ -338,16 +338,19 @@ internal class AwsWebSocketDynamoDb(
         val out = HashMap<String, SocketRow>()
         ids.forEach { out[it] = SocketRow.Absent }
         measureTime {
-            val getState = KeysAndAttributes.builder()
-                .projectionExpression("$socketIdKey, $stateKey, $requestKey")
-                .consistentRead(true)
-                .keys(ids.map { mapOf(socketIdKey to AttributeValue.fromS(it)) }).build()
-            client.batchGetItemPaginator {
-                it.requestItems(mapOf(tableStates to getState))
-            }.asFlow().collect {
-                it.responses()?.get(tableStates)?.forEach {
-                    val id = it[socketIdKey]!!.s()
-                    out[id] = decodeRow(id, it)
+            // BatchGetItem rejects more than 100 keys.
+            for (batch in ids.chunked(100)) {
+                val getState = KeysAndAttributes.builder()
+                    .projectionExpression("$socketIdKey, $stateKey, $requestKey")
+                    .consistentRead(true)
+                    .keys(batch.map { mapOf(socketIdKey to AttributeValue.fromS(it)) }).build()
+                client.batchGetItemPaginator {
+                    it.requestItems(mapOf(tableStates to getState))
+                }.asFlow().collect {
+                    it.responses()?.get(tableStates)?.forEach {
+                        val id = it[socketIdKey]!!.s()
+                        out[id] = decodeRow(id, it)
+                    }
                 }
             }
         }.also { logger.debug { "AwsWebSocketDynamoDb.states(${ids.joinToString()}) took $it" } }

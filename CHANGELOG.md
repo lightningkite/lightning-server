@@ -141,6 +141,7 @@ Each release groups entries under:
 - `FileSystemEndpoints` cuts a range that runs past the end of the file to fit, as RFC 9110 asks, instead of answering 416. Media players ask for `bytes=0-1048575` without knowing the size, so files smaller than that failed. `HttpRange.rangeStart(size)` and `rangeEnd(size)` now stay within the resource.
 - `doOnce`, and so `startupOnce` and `predeployOnce`: when two instances reach a new key at the same moment, the second leaves it to the first instead of failing its startup with a unique violation.
 - `refreshNotifications` sends every due notification when there is more than one page (200). Each page it sent shifted the rest forward, so the next page skipped as many, and those were never sent.
+- AWS Lambda: a WebSocket topic with more than 100 subscribed sockets delivers its messages. Reading the sockets' state went over DynamoDB's batch limit, so none of them got anything.
 
 ### Tests
 
