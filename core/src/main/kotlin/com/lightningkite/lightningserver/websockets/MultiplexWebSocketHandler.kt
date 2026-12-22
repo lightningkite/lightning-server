@@ -333,12 +333,26 @@ public class MultiplexWebSocketHandler() : WebSocketHandler<PathSpec0, Multiplex
         connection: WebSocketConnection<PathSpec0, MultiplexWebSocketHandlerState>,
         topic: WebSocketSubscriptionMessage<*, *>,
     ) {
-        for ((channel, info) in connection.currentState.map) {
-            if (info.topics.contains(topic.topicPath())) {
+        for (channel in connection.currentState.map.keys) {
+            // Handling the message on an earlier channel can end this one.
+            val info = connection.currentState.map[channel] ?: continue
+            if (!info.topics.contains(topic.topicPath())) continue
+            // One channel failing must not stop the rest from getting the message.
+            try {
                 val channelHandler = info.getChannelHandler()
-                connection.withVirtualConnection(channelHandler, channel) {
-                    channelHandler.messageFromSubscriptionWithMetrics(it, topic)
+                try {
+                    connection.withVirtualConnection(channelHandler, channel) {
+                        channelHandler.messageFromSubscriptionWithMetrics(it, topic)
+                    }
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    if (channel in connection.currentState.map) connection.withVirtualConnection(channelHandler, channel) {
+                        channelHandler.disconnectAndClose(it, WebSocketClose.exceptional(e))
+                    }
                 }
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                serverRuntime.logger.error(e) { "Multiplex channel $channel failed to close after failing to handle a subscription message" }
             }
         }
     }

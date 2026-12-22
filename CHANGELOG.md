@@ -137,6 +137,7 @@ Each release groups entries under:
 - A `CronPattern` that skips to a later month starts at that month's first matching time. It used to keep the current time of day, so an every-minute January schedule computed in July at 10:20 began on January 1 at 10:21.
 - The redirect that corrects a trailing slash keeps the query string.
 - A HEAD request answered by a GET handler closes the body it drops. Each one used to leak the open file or connection behind a streamed body.
+- `MultiplexWebSocketHandler`: a channel that throws while handling a topic message is closed by itself, as it is for client messages. It used to close the whole socket and keep the message from the channels after it.
 
 ### Tests
 

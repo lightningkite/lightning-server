@@ -55,6 +55,14 @@ class MultiplexWebSocketHandlerTest {
             },
             disconnect = {}
         )
+        val failsOnBroadcast = path.path("fails-on-broadcast") bind WebSocketHandler(
+            storageSerializer = Unit.serializer(),
+            willConnect = { Unit },
+            didConnect = { subscribe(broadcast) },
+            topicHandlers = {
+                broadcast bind { throw IllegalStateException("broadcast failed") }
+            },
+        )
         val disconnected = ArrayList<String>()
         val failsToDisconnect = path.path("fails-to-disconnect") bind WebSocketHandler(
             storageSerializer = Unit.serializer(),
@@ -210,6 +218,33 @@ class MultiplexWebSocketHandlerTest {
             execute { TestServer.broadcast.send("second") }
 
             assertNull(last, "Channel kept receiving the topic after unsubscribing")
+
+            mux.close()
+        }
+    }
+
+    @Test
+    fun channel_failing_on_a_broadcast_does_not_stop_the_others() = runBlocking {
+        TestServer.test(settings = {}) {
+            val mux = TestServer.multiplex.test()
+            val json = engine.externalSerialization.json
+            for ((channel, path) in listOf("f" to "/fails-on-broadcast", "m" to "/mirror")) {
+                val start = MultiplexMessage(channel = channel, path = path, start = true)
+                mux.send(WebSocketFrame.Text(json.encodeToString(MultiplexMessage.serializer(), start)))
+            }
+            val received = ArrayList<MultiplexMessage>()
+            mux.onMessageSent = {
+                received += json.decodeFromString(MultiplexMessage.serializer(), (it as WebSocketFrame.Text).text)
+            }
+
+            execute { TestServer.broadcast.send("first") }
+            assertEquals(listOf("first"), received.filter { it.channel == "m" }.map { it.data })
+            assertEquals(listOf(true), received.filter { it.channel == "f" }.map { it.end })
+
+            // The failed channel is gone, and the other still works.
+            received.clear()
+            execute { TestServer.broadcast.send("second") }
+            assertEquals(listOf("m" to "second"), received.map { it.channel to it.data })
 
             mux.close()
         }
