@@ -6,6 +6,8 @@ import com.lightningkite.lightningserver.runtime.ServerRuntime
 import com.lightningkite.lightningserver.BadRequestException
 import com.lightningkite.lightningserver.MultiplexMessage
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
+import com.lightningkite.lightningserver.pathing.PathSpec
+import com.lightningkite.lightningserver.runtime.messageFromSubscriptionWithMetrics
 import com.lightningkite.lightningserver.runtime.send
 import com.lightningkite.lightningserver.runtime.engine
 import com.lightningkite.lightningserver.runtime.test.execute
@@ -62,6 +64,15 @@ class MultiplexWebSocketHandlerTest {
             topicHandlers = {
                 broadcast bind { throw IllegalStateException("broadcast failed") }
             },
+        )
+        val updatesOnBroadcast = path.path("updates-on-broadcast") bind WebSocketHandler(
+            storageSerializer = Unit.serializer(),
+            willConnect = { Unit },
+            didConnect = { subscribe(broadcast) },
+            topicHandlers = {
+                broadcast bind { updateStateImmediately { } }
+            },
+            disconnect = { disconnected.add("/updates-on-broadcast") }
         )
         val disconnected = ArrayList<String>()
         val failsToDisconnect = path.path("fails-to-disconnect") bind WebSocketHandler(
@@ -247,6 +258,40 @@ class MultiplexWebSocketHandlerTest {
             assertEquals(listOf("m" to "second"), received.map { it.channel to it.data })
 
             mux.close()
+        }
+    }
+
+    /** On AWS, a socket that disconnected during a delivery has no stored state left to read or update. */
+    private class GoneConnection<PATH : PathSpec, STORAGE>(
+        private val basis: WebSocketConnection<PATH, STORAGE>,
+    ) : WebSocketConnection<PATH, STORAGE> by basis {
+        class Gone : Exception()
+
+        context(server: ServerRuntime)
+        override suspend fun repullState(): STORAGE = throw Gone()
+
+        context(server: ServerRuntime)
+        override suspend fun updateStateImmediately(modification: (STORAGE) -> STORAGE): STORAGE = throw Gone()
+    }
+
+    @Test
+    fun socket_gone_during_a_broadcast_is_not_disconnected_again() = runBlocking {
+        TestServer.disconnected.clear()
+        TestServer.test(settings = {}) {
+            val mux = TestServer.multiplex.test()
+            val json = engine.externalSerialization.json
+            val start = MultiplexMessage(channel = "u", path = "/updates-on-broadcast", start = true)
+            mux.send(WebSocketFrame.Text(json.encodeToString(MultiplexMessage.serializer(), start)))
+
+            assertFailsWith<GoneConnection.Gone> {
+                execute {
+                    TestServer.multiplex.messageFromSubscriptionWithMetrics(
+                        GoneConnection(mux.server),
+                        WebSocketSubscriptionMessage(TestServer.broadcast, "hello"),
+                    )
+                }
+            }
+            assertEquals(emptyList(), TestServer.disconnected)
         }
     }
 }

@@ -337,22 +337,24 @@ public class MultiplexWebSocketHandler() : WebSocketHandler<PathSpec0, Multiplex
             // Handling the message on an earlier channel can end this one.
             val info = connection.currentState.map[channel] ?: continue
             if (!info.topics.contains(topic.topicPath())) continue
+            val channelHandler = info.getChannelHandler()
             // One channel failing must not stop the rest from getting the message.
             try {
-                val channelHandler = info.getChannelHandler()
-                try {
-                    connection.withVirtualConnection(channelHandler, channel) {
-                        channelHandler.messageFromSubscriptionWithMetrics(it, topic)
-                    }
-                } catch (e: Exception) {
-                    currentCoroutineContext().ensureActive()
-                    if (channel in connection.currentState.map) connection.withVirtualConnection(channelHandler, channel) {
-                        channelHandler.disconnectAndClose(it, WebSocketClose.exceptional(e))
-                    }
+                connection.withVirtualConnection(channelHandler, channel) {
+                    channelHandler.messageFromSubscriptionWithMetrics(it, topic)
                 }
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
-                serverRuntime.logger.error(e) { "Multiplex channel $channel failed to close after failing to handle a subscription message" }
+                // On AWS this throws if the whole socket is gone: its channels were already told, so stop here.
+                if (channel !in connection.repullState().map) continue
+                try {
+                    connection.withVirtualConnection(channelHandler, channel) {
+                        channelHandler.disconnectAndClose(it, WebSocketClose.exceptional(e))
+                    }
+                } catch (closeFailure: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    serverRuntime.logger.error(closeFailure) { "Multiplex channel $channel failed to close" }
+                }
             }
         }
     }
