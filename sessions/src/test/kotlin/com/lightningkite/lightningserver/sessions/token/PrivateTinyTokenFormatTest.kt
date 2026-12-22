@@ -402,4 +402,29 @@ class PrivateTinyTokenFormatTest {
             }
         }
     }
+
+    @Test
+    fun `token relabeled for another principal type is rejected`() = runBlocking {
+        TestServer.test({}) {
+            val format = createTinyTokenFormat()
+            val auth = Authentication(principalType = TestUser, id = Uuid.random(), sessionId = null)
+
+            val token = execute { format.create(TestUser, auth) }
+            val relabeled = "OtherUser/v1/" + token.removePrefix("TestUser/v1/")
+
+            assertFailsWith<TokenException> { execute { format.read(OtherUser, relabeled) } }
+        }
+    }
+
+    @Test
+    fun `token whose content is not a token is rejected`() = runBlocking {
+        TestServer.test({}) {
+            val format = createTinyTokenFormat()
+            for (content in listOf("", "AAAA", "not base64!")) {
+                assertFailsWith<TokenException>(content) {
+                    execute { format.read(TestUser, "TestUser/v1/" + content) }
+                }
+            }
+        }
+    }
 }

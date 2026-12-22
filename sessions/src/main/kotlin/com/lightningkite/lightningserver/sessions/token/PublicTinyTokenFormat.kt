@@ -49,7 +49,12 @@ public class PublicTinyTokenFormat(
         val prefix = prefix(principal)
         if (!value.startsWith(prefix)) return null
 
-        val decoded = Base64.UrlSafe.decode(value.drop(prefix.length))
+        val decoded = try {
+            Base64.UrlSafe.decode(value.drop(prefix.length))
+        } catch (e: IllegalArgumentException) {
+            throw TokenException("Malformed Token", e)
+        }
+        if (decoded.size < resultSize.await()) throw TokenException("Malformed Token")
 
         val signature = decoded.sliceArray(0 until resultSize.await())
         val data = decoded.sliceArray(resultSize.await() until decoded.size)
@@ -66,6 +71,8 @@ public class PublicTinyTokenFormat(
             throw TokenException("Invalid Token Data", e)
         }
 
+        // The prefix that chose this principal isn't covered by the signature.
+        if (auth.principalName != principal.name) throw TokenException("Token is for another principal type")
         if (auth.expiration != null && now() > auth.expiration!!) throw TokenException("Token has expired")
         return auth
     }

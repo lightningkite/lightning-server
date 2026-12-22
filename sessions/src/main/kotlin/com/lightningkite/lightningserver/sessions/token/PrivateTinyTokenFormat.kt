@@ -49,8 +49,11 @@ public class PrivateTinyTokenFormat(
         val prefix = prefix(principal)
         if (!value.startsWith(prefix)) return null
         try {
-            val decoded = Base64.UrlSafe.decode(value.drop(prefix.length))
-            val decrypted = cipher.await().decrypt(decoded)
+            val decrypted = try {
+                cipher.await().decrypt(Base64.UrlSafe.decode(value.drop(prefix.length)))
+            } catch (e: IllegalArgumentException) {
+                throw TokenException("Malformed Token", e)
+            }
 
             val auth = try {
                 server.internalSerialization.kotlinWireFormat.decodeFromByteArray(
@@ -61,6 +64,8 @@ public class PrivateTinyTokenFormat(
                 throw TokenException("Invalid Token Data", e)
             }
 
+            // The prefix that chose this principal isn't covered by the encryption.
+            if (auth.principalName != principal.name) throw TokenException("Token is for another principal type")
             if (auth.expiration != null && now() > auth.expiration!!) throw TokenException("Token has expired")
             return auth
         } catch (e: AEADBadTagException) {
