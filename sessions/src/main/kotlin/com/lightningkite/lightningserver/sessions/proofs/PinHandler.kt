@@ -62,13 +62,12 @@ public open class PinHandler(
     public suspend fun assert(key: String, pin: String): String {
         val hashedPin = cache().get<String>(cacheKey(key))
             ?: throw NotFoundException(detail = "pin-expired", message = "PIN has expired.")
-        val attempts = (cache().get<Int>(attemptCacheKey(key)) ?: 0) + 1
-        if (attempts >= maxAttempts) {
+        // The count is left to expire rather than removed with the PIN: an attempt that already read the PIN would
+        // otherwise start over from zero.
+        if (cache().add(attemptCacheKey(key), 1, expiration) >= maxAttempts) {
             cache().remove(cacheKey(key))
-            cache().remove(attemptCacheKey(key))
             throw NotFoundException(detail = "pin-expired", message = "PIN has expired.")
         }
-        cache().add(attemptCacheKey(key), 1)
         val fixedPin = if (mixedCaseMode) pin else pin.lowercase()
         // Use generic error message to avoid leaking attempt count information
         if (!fixedPin.checkAgainstHash(hashedPin)) throw BadRequestException(
@@ -76,7 +75,6 @@ public open class PinHandler(
             message = "Incorrect PIN. Please try again."
         )
         cache().remove(cacheKey(key))
-        cache().remove(attemptCacheKey(key))
         val value = cache().get<String>(valueCacheKey(key))!!
         cache().remove(valueCacheKey(key))
         return value

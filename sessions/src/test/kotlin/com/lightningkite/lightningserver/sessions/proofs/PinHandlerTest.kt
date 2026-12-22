@@ -1,6 +1,12 @@
 // by Claude
 package com.lightningkite.lightningserver.sessions.proofs
 
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.async
+import com.lightningkite.lightningserver.definition.Runtime
+import kotlinx.coroutines.delay
+import kotlinx.serialization.KSerializer
 import com.lightningkite.lightningserver.BadRequestException
 import com.lightningkite.lightningserver.NotFoundException
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
@@ -296,6 +302,31 @@ class PinHandlerTest {
             }
 
             assertNotEquals(result1.key, result2.key, "Different establish calls should produce different keys")
+        }
+    }
+
+    @Test
+    fun `attempts made at the same time share the limit`() = runBlocking {
+        TestServer.test({}) {
+            val ram = TestServer.cache()
+            // Reads take a moment, as they do from a real cache.
+            val slow = object : Cache by ram {
+                override suspend fun <T> get(key: String, serializer: KSerializer<T>): T? =
+                    ram.get(key, serializer).also { delay(50) }
+            }
+            val handler = PinHandler(cache = Runtime { slow }, keyPrefix = "test", maxAttempts = 5)
+            val key = execute { handler.establish("test@example.com") }.key
+
+            val compared = execute {
+                coroutineScope {
+                    (1..64).map {
+                        async {
+                            runCatching { handler.assert(key, "wrong!") }.exceptionOrNull() is BadRequestException
+                        }
+                    }.awaitAll().count { it }
+                }
+            }
+            assertEquals(4, compared)
         }
     }
 }

@@ -93,6 +93,7 @@ Each release groups entries under:
 - The redirect that corrects a trailing slash percent-encodes the path. A path that starts with an empty segment gets a 404 instead of a redirect.
 - A masquerade's `Authentication` starts with an empty `cache`, so `fetch()` returns its own subject, and its `rawId` is the canonical form of the ID.
 - `constrainAttemptRate` counts an attempt when it starts rather than when it fails, so attempts still running take up room under `count`. A cancelled attempt counts as failed. It is inline, so apps get this when they are recompiled.
+- `PinHandler.assert` counts an attempt when it starts, and its attempt counter always expires.
 - An exception thrown by an `ExecutionInterceptor` during an HTTP execution goes through the server's exception handler, so an `HttpStatusException` keeps its status instead of becoming a bare 500. When it is thrown before the HTTP chain ran, the error response still runs through that chain and gets CORS and security headers.
 - The `X-Masquerade` value is also read from a query parameter of the same name (ignoring case, like the `Authorization` fallback) when the header is absent, so WebSocket clients, which cannot set headers, can masquerade.
 - **HTTP request and WebSocket connect spans continue the caller's trace.** A W3C `traceparent` request header becomes the parent of the request's root span, so client and server spans share a trace. If CORS `limitToHeaders` isn't `*`, add `traceparent`.
