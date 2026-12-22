@@ -52,6 +52,9 @@ public class MultiplexWebSocketHandler() : WebSocketHandler<PathSpec0, Multiplex
         )
             private set
 
+        var clientKnowsItEnded = false
+            private set
+
         context(server: ServerRuntime)
         override suspend fun close(reason: WebSocketClose) {
             // Sending over a socket that is going away fails, and its state is going with it.
@@ -65,6 +68,7 @@ public class MultiplexWebSocketHandler() : WebSocketHandler<PathSpec0, Multiplex
                     )
                 )
             )
+            clientKnowsItEnded = true
             // This matches previous behavior.
             if (reason.isExceptional) wrapped.queueStateUpdate { it.copy(map = it.map - channel) }
             else wrapped.updateStateImmediately { it.copy(map = it.map - channel) }
@@ -333,6 +337,7 @@ public class MultiplexWebSocketHandler() : WebSocketHandler<PathSpec0, Multiplex
         connection: WebSocketConnection<PathSpec0, MultiplexWebSocketHandlerState>,
         topic: WebSocketSubscriptionMessage<*, *>,
     ) {
+        var endNotSent: Exception? = null
         for (channel in connection.currentState.map.keys) {
             // Handling the message on an earlier channel can end this one.
             val info = connection.currentState.map[channel] ?: continue
@@ -347,16 +352,25 @@ public class MultiplexWebSocketHandler() : WebSocketHandler<PathSpec0, Multiplex
                 currentCoroutineContext().ensureActive()
                 // On AWS this throws if the whole socket is gone: its channels were already told, so stop here.
                 if (channel !in connection.repullState().map) continue
+                val virtual = VirtualConnection(
+                    connection,
+                    channel,
+                    channelHandler,
+                    internalSerialization = serverRuntime.internalSerialization,
+                    physicalSocketClosing = false,
+                )
                 try {
-                    connection.withVirtualConnection(channelHandler, channel) {
-                        channelHandler.disconnectAndClose(it, WebSocketClose.exceptional(e))
-                    }
+                    channelHandler.disconnectAndClose(virtual, WebSocketClose.exceptional(e))
+                    virtual.finalize()
                 } catch (closeFailure: Exception) {
                     currentCoroutineContext().ensureActive()
                     serverRuntime.logger.error(closeFailure) { "Multiplex channel $channel failed to close" }
+                    if (!virtual.clientKnowsItEnded) endNotSent = closeFailure
                 }
             }
         }
+        // That client would go on trusting a channel that missed a message, so make the engine end the whole socket.
+        endNotSent?.let { throw it }
     }
 
     @OverrideOnly

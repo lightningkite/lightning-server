@@ -261,6 +261,36 @@ class MultiplexWebSocketHandlerTest {
         }
     }
 
+    // API Gateway answers 429 when a client reads too slowly.  A channel that can neither get the message nor be told
+    // it ended would look healthy to a client that missed something, so the engine has to end the socket.
+    @Test
+    fun delivery_fails_if_the_client_cannot_be_told_that_a_channel_ended() = runBlocking {
+        TestServer.test(settings = {}) {
+            val mux = TestServer.multiplex.test()
+            val json = engine.externalSerialization.json
+            for (channel in listOf("slow", "fine")) {
+                val start = MultiplexMessage(channel = channel, path = "/mirror", start = true)
+                mux.send(WebSocketFrame.Text(json.encodeToString(MultiplexMessage.serializer(), start)))
+            }
+            val received = ArrayList<MultiplexMessage>()
+            mux.onMessageSent = {
+                val message = json.decodeFromString(MultiplexMessage.serializer(), (it as WebSocketFrame.Text).text)
+                if (message.channel == "slow") throw IllegalStateException("client buffer full")
+                received += message
+            }
+
+            assertFailsWith<IllegalStateException> {
+                execute {
+                    TestServer.multiplex.messageFromSubscriptionWithMetrics(
+                        mux.server,
+                        WebSocketSubscriptionMessage(TestServer.broadcast, "hello"),
+                    )
+                }
+            }
+            assertEquals(listOf("fine" to "hello"), received.map { it.channel to it.data })
+        }
+    }
+
     /** On AWS, a socket that disconnected during a delivery has no stored state left to read or update. */
     private class GoneConnection<PATH : PathSpec, STORAGE>(
         private val basis: WebSocketConnection<PATH, STORAGE>,
