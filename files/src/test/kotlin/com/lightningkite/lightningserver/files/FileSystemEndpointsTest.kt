@@ -165,6 +165,7 @@ class FileSystemEndpointsTest {
 
             assertEquals(HttpStatus.RequestedRangeNotSatisfiable, fetch("$size-").status)
             assertEquals(text, fetch("0-10, 30-50, 70-90, -10").body?.text())
+            assertEquals(text, fetch("0-10, $size-").body?.text(), "416 is only for when no range fits")
         }
     }
 }
