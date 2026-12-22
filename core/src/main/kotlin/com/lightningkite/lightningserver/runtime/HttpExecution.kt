@@ -273,6 +273,7 @@ private suspend fun <PATH : PathSpec> ServerRuntime.routeHttpRequest(req: HttpRe
             val getRequest = req.copyWithNewPathType(path = RawHttpEndpoint(req.path.pathSegments, HttpMethod.GET))
             val handler = getRequest.path.resolve().value
             val getResult = withHandlerTimeout(handler.timeout) { handler.handle(getRequest) }
+            getResult.body?.close()
             getResult.copy(
                 body = null,
                 status = if (getResult.status.success) HttpStatus.NoContent else getResult.status,

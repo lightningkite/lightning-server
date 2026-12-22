@@ -20,6 +20,8 @@ import com.lightningkite.services.data.TypedData
 import io.github.oshai.kotlinlogging.Level
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.io.asSource
+import kotlinx.io.buffered
 import kotlinx.io.writeString
 import java.io.ByteArrayInputStream
 import java.util.zip.GZIPInputStream
@@ -64,6 +66,22 @@ class ImplementationHelpersHandleTest {
         // Only a GET at /slash/ (with trailing slash)
         val getSlashWithTrailing = path.path("slash").slash.get bind HttpHandler<PathSpec0> {
             HttpResponse.plainText("slash")
+        }
+
+        @Volatile
+        var streamClosed = false
+
+        // Holds an open stream, as a file download does
+        val stream = path.path("stream").get bind HttpHandler<PathSpec0> {
+            val open = object : java.io.InputStream() {
+                override fun read(): Int = -1
+                override fun close() {
+                    streamClosed = true
+                }
+            }
+            HttpResponse(
+                body = TypedData.source(source = open.asSource().buffered(), mediaType = MediaType.Text.Plain)
+            )
         }
 
         // Streaming large response at /bigstream
@@ -243,6 +261,28 @@ class ImplementationHelpersHandleTest {
                 // On success, translation should set NoContent and remove body
                 assertEquals(HttpStatus.NoContent, resp.status)
                 assertNull(resp.body)
+            }
+        }
+    }
+
+    @Test
+    fun head_from_get_closes_the_body_it_drops() {
+        TestServer.test(settings = {}) {
+            runBlocking {
+                TestServer.streamClosed = false
+                val resp = engine.handleRoot(
+                    HttpRequest(
+                        path = RawHttpEndpoint(asString = "/stream", method = HttpMethod.HEAD),
+                        queryParameters = QueryParameters.EMPTY,
+                        headers = HttpHeaders.EMPTY,
+                        domain = "example.com",
+                        protocol = "https",
+                        sourceIp = "local",
+                    ),
+                    Execution.ID.generate(),
+                )
+                assertNull(resp.body)
+                assertTrue(TestServer.streamClosed, "the GET's open stream must not be leaked")
             }
         }
     }
