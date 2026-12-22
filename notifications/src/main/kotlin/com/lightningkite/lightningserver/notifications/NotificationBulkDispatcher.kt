@@ -482,8 +482,8 @@ public abstract class NotificationBulkDispatcher<USER : HasId<UID>, UID : Compar
                 Modification<RunInstant> { it.instant assign now - 10.seconds /*10 seconds in the past, giving some overlap prevents issues with NotificationFrequency.Now*/ }
             )
 
-            // Sending a page marks it sent, which takes it out of the query, so the next page is found by where the
-            // last one ended.  Skipping a number of rows would pass over unsent ones.
+            // Notifications leave this query once their send task marks them sent, so the next page is found by where
+            // the last one ended.  Skipping a number of rows would pass over unsent ones.
             var last: Notification<UID, CONTENT>? = null
             val endPage = runFor(timeout, startInfo.page) { currentPage ->
                 val pageNotifs = info

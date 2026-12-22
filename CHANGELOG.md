@@ -136,18 +136,18 @@ Each release groups entries under:
 - With no media coders registered, `HttpExceptionHandler.Default` answers in plain text with the error's real status instead of a bare 500. An exception handler that throws is now logged and reported instead of being swallowed.
 - A `CronPattern` that skips to a later month starts at that month's first matching time. It used to keep the current time of day, so an every-minute January schedule computed in July at 10:20 began on January 1 at 10:21.
 - The redirect that corrects a trailing slash keeps the query string.
-- A HEAD request answered by a GET handler closes the body it drops. Each one used to leak the open file or connection behind a streamed body.
+- A HEAD request answered by a GET handler closes the body it drops. Each one used to leak the open file or connection of a body made from a source.
 - `MultiplexWebSocketHandler`: a channel that throws while handling a topic message is closed by itself, as it is for client messages. It used to close the whole socket and keep the message from the channels after it.
 - `FileSystemEndpoints` cuts a range that runs past the end of the file to fit, as RFC 9110 asks, instead of answering 416. Media players ask for `bytes=0-1048575` without knowing the size, so files smaller than that failed. A request for several ranges gets 416 only when none of them fits. `HttpRange.Bounded.rangeEnd(size)` and `HttpRange.Last.rangeStart(size)` now stay within the resource.
 - `doOnce`, and so `startupOnce` and `predeployOnce`: when two instances reach a new key at the same moment, the second leaves it to the first instead of failing its startup with a unique violation. The same goes for `migrateKey`.
-- `refreshNotifications` sends every due notification when there is more than one page (200). Each page it sent shifted the rest forward, so the next page skipped as many, and those were never sent.
+- `refreshNotifications` no longer skips due notifications when there is more than one page (200). Each page it sent shifted the rest forward, so the next page skipped as many, and those were never sent.
 - AWS Lambda: a WebSocket topic with more than 100 subscribed sockets delivers its messages. Reading the sockets' state went over DynamoDB's batch limit, so none of them got anything.
 - AWS Lambda: a socket that can't be closed while a topic message is delivered no longer keeps the message from the sockets after it.
 - Local engines (Netty, Ktor, JDK): a WebSocket subscribed to several topics keeps every state update. Topics deliver at the same time, and one update could overwrite another; with `MultiplexWebSocketHandler` that could lose a channel.
 - Local engines (Netty, Ktor, JDK) with an in-memory `PubSub`: a message published right after a WebSocket's `subscribe` returns is delivered. It could be missed while the subscription was still starting.
-- Local engines (Netty, Ktor, JDK): a cron schedule whose next run is computed during the hour repeated when daylight saving ends no longer runs continuously until that hour is over.
+- Local engines (Netty, Ktor, JDK): a cron schedule whose next run is computed during the hour repeated when daylight saving ends no longer runs continuously until that hour is over. Times in the repeated hour run the first time around only.
 - Local engines (Netty, Ktor, JDK) sharing an `engine-cache`: an instance that wakes just after another finished a short tick no longer runs the tick again. The tick's lock is created with its expiry, so a crash between the two can't leave it locked for good.
-- Local engines (Netty, Ktor, JDK): a schedule keeps running after its `engine-cache` fails, trying again every 5 seconds. One failed read used to stop the schedule until the server restarted.
+- Local engines (Netty, Ktor, JDK): a schedule keeps running after its `engine-cache` fails, trying again after 5 seconds. One failed read used to stop the schedule until the server restarted. If a tick ran but its next run could not be stored, it runs again.
 - Local engines (Netty, Ktor, JDK): subscribing a WebSocket to one topic from two coroutines at once no longer leaves a second subscription that delivers everything twice and can't be unsubscribed.
 
 ### Tests

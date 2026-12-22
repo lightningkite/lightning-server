@@ -112,6 +112,12 @@ in-memory cache, every instance has its own lock and every instance runs every t
 survives restarts as long as the cache does: if a run came due while every instance was down, the first instance back
 runs it once on boot.  A `frequency` schedule with no stored state first runs one interval after boot.
 
+When daylight saving ends, a cron or daily time in the repeated hour runs the first time around only, so even a
+five-minute cron schedule pauses for that hour.  Use a `frequency` schedule or `TimeZone.UTC` if that matters.
+
+If the cache fails, the schedule logs it and tries again after 5 seconds.  A tick that ran but couldn't store its next
+run time runs again.
+
 A tick that throws is reported and waits for its next scheduled run; it isn't retried sooner.  Retry inside the tick
 if a failure should be retried before then.
 

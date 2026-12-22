@@ -294,7 +294,7 @@ public abstract class LocalEngine(server: ServerDefinition) : EngineBase(server)
                         if (!lockAcquired) delay(1000L)
                     } catch (e: Exception) {
                         currentCoroutineContext().ensureActive()
-                        logger.error(e) { "Schedule $name could not reach the engine cache.  Trying again in 5 seconds." }
+                        logger.error(e) { "Schedule $name failed to use the engine cache.  Trying again in 5 seconds, which repeats a tick whose next run was not stored." }
                         delay(5.seconds)
                     }
                 }
