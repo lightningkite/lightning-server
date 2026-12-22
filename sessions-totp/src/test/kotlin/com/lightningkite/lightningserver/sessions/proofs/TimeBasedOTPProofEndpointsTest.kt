@@ -866,4 +866,60 @@ class TimeBasedOTPProofEndpointsTest {
             )
         }
     }
+
+    @Test
+    fun `spellings of one id share an attempt limit`() = runBlocking {
+        TestUser.users.clear()
+        val userId = Uuid.random()
+        val user = TestUser(userId, "test@example.com")
+        TestUser.users[userId] = user
+
+        object : ServerBuilder() {
+            val database = setting("database", Database.Settings("ram"))
+            val cache = setting("cache", Cache.Settings("ram"))
+
+            init {
+                registerBasicMediaTypeCoders()
+                register(TestUser)
+            }
+
+            val totpEndpoints = path.path("auth").path("totp") include TimeBasedOTPProofEndpoints(
+                database = database,
+                cache = cache,
+                proofSigner = RuntimeDeferred.Cached { testBasis.signer("proof") },
+                proofExpiration = 1.hours,
+                config = testConfig
+            )
+        }.let { server ->
+            server.test({}) {
+                // Insert a TOTP secret
+                val totpSecret = TotpSecret(
+                    subjectId = TestUser.idString(userId),
+                    subjectType = TestUser.name,
+                    secretBase32 = testSecretBase32,
+                    label = "test",
+                    issuer = "TestApp",
+                    period = 30.seconds,
+                    digits = 6,
+                    algorithm = TotpHashAlgorithm.SHA1,
+                    establishedAt = Clock.System.now(),
+                    lastUsedAt = Clock.System.now()
+                )
+                execute { server.totpEndpoints.modelInfo.table().insert(listOf(totpSecret)) }
+
+                val id = userId.toString()
+                repeat(5) {
+                    assertFailsWith<BadRequestException> {
+                        server.totpEndpoints.prove.test(
+                            null, IdentificationAndPassword("TestUser", "TestUser/_id", if (it % 2 == 0) id else userId.toHexString(), "000000")
+                        )
+                    }
+                }
+                val blocked = assertFailsWith<BadRequestException> {
+                    server.totpEndpoints.prove.test(null, IdentificationAndPassword("TestUser", "TestUser/_id", id.uppercase(), "000000"))
+                }
+                assertTrue(blocked.message.contains("Too many attempts"), blocked.message)
+            }
+        }
+    }
 }

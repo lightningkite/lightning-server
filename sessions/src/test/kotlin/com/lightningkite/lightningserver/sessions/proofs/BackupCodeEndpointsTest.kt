@@ -1273,4 +1273,57 @@ class BackupCodeEndpointsTest {
             }
         }
     }
+
+    @Test
+    fun `rate limiter shares one bucket across spellings of one id`() = runBlocking {
+        TestUser.users.clear()
+        val userId = Uuid.random()
+        val user = TestUser(userId, "test@example.com")
+        TestUser.users[userId] = user
+
+        object : ServerBuilder() {
+            val database = setting("database", Database.Settings("ram"))
+            val cache = setting("cache", Cache.Settings("ram"))
+
+            init {
+                registerBasicMediaTypeCoders()
+                register(TestUser)
+            }
+
+            val backupCodes = path.path("auth").path("backup") include BackupCodeEndpoints(
+                database = database,
+                cache = cache,
+                proofSigner = RuntimeDeferred.Cached { testBasis.signer("proof") },
+                proofExpiration = 1.hours
+            )
+        }.let { server ->
+            server.test({}) {
+                execute {
+                    server.backupCodes.modelInfo.table().insert(
+                        listOf(
+                            BackupCodeSecret(
+                                code = "validcode",
+                                subjectId = TestUser.idString(userId),
+                                subjectType = TestUser.name,
+                                createdAt = now()
+                            )
+                        )
+                    )
+                }
+
+                val id = userId.toString()
+                repeat(5) {
+                    assertFailsWith<BadRequestException> {
+                        server.backupCodes.prove.test(
+                            null, IdentificationAndPassword("TestUser", "TestUser/_id", if (it % 2 == 0) id else userId.toHexString(), "000000")
+                        )
+                    }
+                }
+                val blocked = assertFailsWith<BadRequestException> {
+                    server.backupCodes.prove.test(null, IdentificationAndPassword("TestUser", "TestUser/_id", id.uppercase(), "000000"))
+                }
+                assertTrue(blocked.message.contains("Too many attempts"), blocked.message)
+            }
+        }
+    }
 }
