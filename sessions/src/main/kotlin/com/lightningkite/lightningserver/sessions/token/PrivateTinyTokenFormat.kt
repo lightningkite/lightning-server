@@ -49,8 +49,9 @@ public class PrivateTinyTokenFormat(
         val prefix = prefix(principal)
         if (!value.startsWith(prefix)) return null
         try {
+            val cipher = cipher.await()
             val decrypted = try {
-                cipher.await().decrypt(Base64.UrlSafe.decode(value.drop(prefix.length)))
+                cipher.decrypt(Base64.UrlSafe.decode(value.drop(prefix.length)))
             } catch (e: IllegalArgumentException) {
                 throw TokenException("Malformed Token", e)
             }

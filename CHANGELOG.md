@@ -96,7 +96,7 @@ Each release groups entries under:
 - `PinHandler.assert` counts an attempt when it starts, and its attempt counter always expires.
 - Password, TOTP and backup code proofs given a `<Principal>/_id` use the ID's canonical form, so an upper-case UUID works like any other, and a malformed ID is a 400. Added `PrincipalType.canonicalPropertyValue(property, value)`, which does this.
 - `PrivateTinyTokenFormat` and `PublicTinyTokenFormat` throw `TokenException` for a token whose content is malformed or names another principal type than its prefix, so the client gets a 401 instead of a 500.
-- `PasswordProofEndpoints.establish` refuses a password written in the format of a stored hash.
+- `PasswordProofEndpoints.establish` refuses a password written in the format of a stored hash. To import existing hashes, insert `PasswordSecret`s through `modelInfo.table()`.
 - An exception thrown by an `ExecutionInterceptor` during an HTTP execution goes through the server's exception handler, so an `HttpStatusException` keeps its status instead of becoming a bare 500. When it is thrown before the HTTP chain ran, the error response still runs through that chain and gets CORS and security headers.
 - The `X-Masquerade` value is also read from a query parameter of the same name (ignoring case, like the `Authorization` fallback) when the header is absent, so WebSocket clients, which cannot set headers, can masquerade.
 - **HTTP request and WebSocket connect spans continue the caller's trace.** A W3C `traceparent` request header becomes the parent of the request's root span, so client and server spans share a trace. If CORS `limitToHeaders` isn't `*`, add `traceparent`.

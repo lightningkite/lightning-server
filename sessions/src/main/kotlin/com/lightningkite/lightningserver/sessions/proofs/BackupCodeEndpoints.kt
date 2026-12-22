@@ -270,7 +270,7 @@ public class BackupCodeEndpoints(
      * **Request Body:** [IdentificationAndPassword]
      * - `type`: The [PrincipalType.name] of the subject, e.g. `User`
      * - `property`: The property identifying the subject, e.g. `email`
-     * - `value`: That property's value; it is normalized with [PrincipalType.normalizePropertyValue]
+     * - `value`: That property's value; it is normalized with [canonicalPropertyValue]
      * - `password`: The backup code; dashes, case, and other non-letter characters are ignored
      *
      * **Response:** A [Proof] for `property` and the normalized `value`, with strength 10, valid for [proofExpiration].
