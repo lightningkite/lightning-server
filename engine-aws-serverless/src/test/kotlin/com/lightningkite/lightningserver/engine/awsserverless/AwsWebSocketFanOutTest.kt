@@ -3,6 +3,14 @@ package com.lightningkite.lightningserver.engine.awsserverless
 import com.lightningkite.lightningserver.AnonType
 import com.lightningkite.lightningserver.definition.ServerDefinition
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
+import com.lightningkite.lightningserver.http.HttpHeaders
+import com.lightningkite.lightningserver.http.QueryParameters
+import com.lightningkite.lightningserver.http.PathSegments
+import com.lightningkite.lightningserver.pathing.PathSpec0
+import com.lightningkite.lightningserver.pathing.RawWebSocketPath
+import com.lightningkite.lightningserver.runtime.Execution
+import com.lightningkite.lightningserver.websockets.*
+import com.lightningkite.services.data.Unsafe
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -25,15 +33,38 @@ import kotlin.time.Duration.Companion.milliseconds
 /**
  * Publishing to a topic with many subscribed sockets, against a fake DynamoDB that enforces BatchGetItem's limit.
  *
- * Every socket's row is a stale one, which publishing answers by closing the socket: that shows which sockets it
- * reached without needing stored state to decode.
+ * Unless a test stores a row for it, a socket's row is a stale one, which publishing answers by closing the socket: that
+ * shows which sockets it reached without needing stored state to decode.
  */
 class AwsWebSocketFanOutTest {
     object SampleServer : ServerBuilder() {
         val broadcast = path.path("broadcast").topic(String.serializer())
+        val counter = path.path("counter") bind WebSocketHandler<PathSpec0, Int>(
+            willConnect = { 0 },
+            topicHandlers = {
+                broadcast bind {
+                    assertFailsWith<IllegalStateException> { updateStateImmediately { error("bad update") } }
+                    updateStateImmediately { it + 1 }
+                }
+            },
+        )
     }
 
-    private class FakeDynamo(val socketIds: List<String>) : DynamoDbAsyncClient {
+    private class FakeDynamo(val socketIds: List<String>, val path: String = "/") : DynamoDbAsyncClient {
+        private val rows = HashMap<String, Map<String, AttributeValue>>()
+
+        override fun putItem(request: PutItemRequest): CompletableFuture<PutItemResponse> {
+            rows[request.item().getValue("wsSocketId").s()] = request.item()
+            return CompletableFuture.completedFuture(PutItemResponse.builder().build())
+        }
+
+        /** Only [AwsWebSocketDynamoDb.updateState], and the write always wins. */
+        override fun updateItem(request: UpdateItemRequest): CompletableFuture<UpdateItemResponse> {
+            val id = request.key().getValue("wsSocketId").s()
+            rows[id] = rows.getValue(id) + ("wsWireState" to request.expressionAttributeValues().getValue(":wsWireState"))
+            return CompletableFuture.completedFuture(UpdateItemResponse.builder().build())
+        }
+
         private val tables = HashSet<String>()
 
         override fun serviceName(): String = "dynamodb"
@@ -56,7 +87,7 @@ class AwsWebSocketFanOutTest {
         /** The topic's subscribers, or for the reverse index one socket's subscriptions (none). */
         override fun query(request: QueryRequest): CompletableFuture<QueryResponse> {
             val items = if (request.indexName() != null) emptyList() else socketIds.map {
-                mapOf("wsSocketId" to AttributeValue.fromS(it), "wsPath" to AttributeValue.fromS("/"))
+                mapOf("wsSocketId" to AttributeValue.fromS(it), "wsPath" to AttributeValue.fromS(path))
             }
             return CompletableFuture.completedFuture(QueryResponse.builder().items(items).build())
         }
@@ -67,7 +98,9 @@ class AwsWebSocketFanOutTest {
                 DynamoDbException.builder().message("Too many items requested for the BatchGetItem call").build()
             )
             return CompletableFuture.completedFuture(
-                BatchGetItemResponse.builder().responses(mapOf(table to keys.keys())).build()
+                BatchGetItemResponse.builder().responses(
+                    mapOf(table to keys.keys().map { rows[it.getValue("wsSocketId").s()] ?: it })
+                ).build()
             )
         }
 
@@ -123,6 +156,29 @@ class AwsWebSocketFanOutTest {
         adapter.failsToClose += "a"
         runBlocking { adapter.publish() }
         assertEquals(listOf("b", "c"), adapter.closed)
+    }
+
+    @Test
+    fun a_failed_state_update_does_not_fail_the_next_one() = runBlocking {
+        val adapter = FanOutAdapter(SampleServer.build(), FakeDynamo(listOf("a"), path = "/counter"))
+        adapter.ws.webSocketDynamo.setState(
+            socketId = "a",
+            request = WebSocketConnectRequest(
+                path = @OptIn(Unsafe::class) RawWebSocketPath.fromPathSegments<PathSpec0>(PathSegments.EMPTY),
+                queryParameters = QueryParameters.EMPTY,
+                headers = HttpHeaders.EMPTY,
+                domain = "example.com",
+                protocol = "https",
+                sourceIp = "local",
+                engineSocketId = "a",
+                socketId = with(adapter) { Execution.ID.generate() },
+            ),
+            toState = adapter.ws.encoding.encodeToByteArray(Int.serializer(), 0),
+        )
+        adapter.publish()
+        val stored = adapter.ws.webSocketDynamo.statesAlone(listOf("a")).getValue("a")
+        assertEquals(1, adapter.ws.encoding.decodeFromByteArray(Int.serializer(), stored))
+        assertEquals(emptyList(), adapter.closed)
     }
 
     // AwsAdapter cancels an invocation shortly before Lambda would kill it.

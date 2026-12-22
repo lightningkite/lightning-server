@@ -159,7 +159,12 @@ internal class AwsAdapterWs(val root: AwsAdapter) {
         context(server: ServerRuntime)
         override suspend fun updateStateImmediately(modification: (T) -> T): T {
             queue.add(modification)
-            return commit()
+            try {
+                return commit()
+            } catch (e: Exception) {
+                queue.remove(modification) // Or it would fail every later commit too.
+                throw e
+            }
         }
 
         context(server: ServerRuntime)
