@@ -12,6 +12,8 @@ import com.lightningkite.lightningserver.runtime.Execution
 import com.lightningkite.lightningserver.websockets.*
 import com.lightningkite.services.data.Unsafe
 import com.lightningkite.services.serializers.KotlinWireFormat
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import software.amazon.awssdk.core.SdkBytes
@@ -303,15 +305,18 @@ internal class AwsAdapterWs(val root: AwsAdapter) {
                         } catch (e: WebSocketStateGoneException) {
                             root.logger.debug { "Socket $socketId disconnected while delivering topic '${event.topic}'; skipping." }
                         } catch (e: Exception) {
+                            currentCoroutineContext().ensureActive() // Out of time: the other sockets did nothing wrong.
                             // Suppress, already reported inside *Tracked
                             root.logger.error(e) { "Closing socket $socketId because subscription message from topic '${p.pathSpec}' failed to process." }
                             webSocketClose(socketId, WebSocketClose(WebSocketClose.Code.INTERNAL_ERROR, null, e))
                         }
                     } catch (e: Exception) {
+                        currentCoroutineContext().ensureActive()
                         root.logger.error(e) { "Could not close socket $socketId; continuing with the other subscribers of topic '${event.topic}'." }
                     }
                 }
             } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
                 root.logger.warn { "WebSocket subs fail $path: ${e.message}" }
             }
         }

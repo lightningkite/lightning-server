@@ -3,7 +3,10 @@ package com.lightningkite.lightningserver.engine.awsserverless
 import com.lightningkite.lightningserver.AnonType
 import com.lightningkite.lightningserver.definition.ServerDefinition
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.builtins.serializer
 import software.amazon.awssdk.http.SdkHttpResponse
 import software.amazon.awssdk.regions.Region
@@ -14,6 +17,10 @@ import software.amazon.awssdk.services.dynamodb.model.*
 import java.util.concurrent.CompletableFuture
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Publishing to a topic with many subscribed sockets, against a fake DynamoDB that enforces BatchGetItem's limit.
@@ -79,9 +86,13 @@ class AwsWebSocketFanOutTest {
         }
 
         val failsToClose = HashSet<String>()
+        var closeTakes = Duration.ZERO
+        val closeAttempts = ArrayList<String>()
         val closed = ArrayList<String>()
 
         override suspend fun apiGatewayWsDeleteConnection(request: DeleteConnectionRequest): DeleteConnectionResponse {
+            closeAttempts += request.connectionId()
+            delay(closeTakes)
             if (request.connectionId() in failsToClose) throw IllegalStateException("throttled")
             closed += request.connectionId()
             return DeleteConnectionResponse.builder().apply {
@@ -90,20 +101,18 @@ class AwsWebSocketFanOutTest {
         }
     }
 
-    private fun FanOutAdapter.publish() = runBlocking {
-        ws.publishHandler(
-            AwsAdapterWs.WebSocketPublish(
-                topic = "/broadcast",
-                data = AnonType(internalSerialization.kotlinWireFormat, "hello", String.serializer()),
-            )
+    private suspend fun FanOutAdapter.publish() = ws.publishHandler(
+        AwsAdapterWs.WebSocketPublish(
+            topic = "/broadcast",
+            data = AnonType(internalSerialization.kotlinWireFormat, "hello", String.serializer()),
         )
-    }
+    )
 
     @Test
     fun publishing_reaches_more_sockets_than_one_batch_get_allows() {
         val sockets = List(250) { "socket-$it" }
         val adapter = FanOutAdapter(SampleServer.build(), FakeDynamo(sockets))
-        adapter.publish()
+        runBlocking { adapter.publish() }
         assertEquals(sockets, adapter.closed)
     }
 
@@ -112,7 +121,21 @@ class AwsWebSocketFanOutTest {
         val sockets = listOf("a", "b", "c")
         val adapter = FanOutAdapter(SampleServer.build(), FakeDynamo(sockets))
         adapter.failsToClose += "a"
-        adapter.publish()
+        runBlocking { adapter.publish() }
         assertEquals(listOf("b", "c"), adapter.closed)
+    }
+
+    // AwsAdapter cancels an invocation shortly before Lambda would kill it.
+    @Test
+    fun running_out_of_time_leaves_the_remaining_sockets_alone() {
+        val adapter = FanOutAdapter(SampleServer.build(), FakeDynamo(List(50) { "socket-$it" }))
+        adapter.closeTakes = 100.milliseconds
+        assertFailsWith<TimeoutCancellationException> {
+            runBlocking {
+                adapter.ws.webSocketDynamo.ensureTables() // slow the first time
+                withTimeout(250.milliseconds) { adapter.publish() }
+            }
+        }
+        assertTrue(adapter.closeAttempts.size in 1..3, "sockets tried: ${adapter.closeAttempts}")
     }
 }

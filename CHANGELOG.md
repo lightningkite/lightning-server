@@ -149,6 +149,7 @@ Each release groups entries under:
 - Local engines (Netty, Ktor, JDK) sharing an `engine-cache`: an instance that wakes just after another finished a short tick no longer runs the tick again. The tick's lock is created with its expiry, so a crash between the two can't leave it locked for good.
 - Local engines (Netty, Ktor, JDK): a schedule keeps running after its `engine-cache` fails, trying again after 5 seconds. One failed read used to stop the schedule until the server restarted. If a tick ran but its next run could not be stored, it runs again.
 - Local engines (Netty, Ktor, JDK): subscribing a WebSocket to one topic from two coroutines at once no longer leaves a second subscription that delivers everything twice and can't be unsubscribed.
+- AWS serverless: a topic message that runs out of Lambda time stops there. It used to try to close every socket it had not reached yet.
 - Local engines (Netty, Ktor, JDK): a topic handler that unsubscribes from its own topic finishes the message. It used to be cancelled at its next suspension, so whatever it sent afterwards was lost.
 
 ### Tests
