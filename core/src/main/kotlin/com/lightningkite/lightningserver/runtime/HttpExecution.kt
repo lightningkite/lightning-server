@@ -291,9 +291,10 @@ private suspend fun <PATH : PathSpec> ServerRuntime.routeHttpRequest(req: HttpRe
                         .let(::PathSegments),
                     req.path.method,
                 )
-                if (altSlashEndpoint.tryResolve() != null)
-                    HttpResponse.pathMoved(to = "/" + altSlashEndpoint.pathSegments.toString())
-                else
+                if (altSlashEndpoint.tryResolve() != null) {
+                    val query = if (req.queryParameters.isEmpty()) "" else "?${req.queryParameters}"
+                    HttpResponse.pathMoved(to = "/" + altSlashEndpoint.pathSegments.toString() + query)
+                } else
                     throw notFound
             } else throw notFound
         }
@@ -306,7 +307,4 @@ private suspend fun <PATH : PathSpec> ServerRuntime.routeHttpRequest(req: HttpRe
  * 2. The automatic HEAD support silently falls back to GET. This could be surprising and cause
  *    unnecessary computation for expensive GET handlers. Document this behavior clearly or add
  *    a way to opt out.
- *
- * 3. Trailing slash redirect uses PathSegments.toString() which may not preserve query parameters
- *    or fragments. Verify this behavior and document it.
  */

@@ -135,6 +135,7 @@ Each release groups entries under:
 - `QueryParameters.parse` URL-decodes keys and values, and `QueryParameters.toString` URL-encodes them, as their KDoc said. `/meta/bulk` sub-request query strings are now decoded. WebSocket connection rows stored by an older version whose query values contain a raw `+` or `%` decode differently.
 - With no media coders registered, `HttpExceptionHandler.Default` answers in plain text with the error's real status instead of a bare 500. An exception handler that throws is now logged and reported instead of being swallowed.
 - A `CronPattern` that skips to a later month starts at that month's first matching time. It used to keep the current time of day, so an every-minute January schedule computed in July at 10:20 began on January 1 at 10:21.
+- The redirect that corrects a trailing slash keeps the query string.
 
 ### Tests
 

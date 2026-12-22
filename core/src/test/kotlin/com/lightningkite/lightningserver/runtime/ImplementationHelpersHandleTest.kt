@@ -288,6 +288,27 @@ class ImplementationHelpersHandleTest {
     }
 
     @Test
+    fun trailing_slash_redirect_keeps_the_query() {
+        TestServer.test(settings = {}) {
+            runBlocking {
+                val resp = engine.handleRoot(
+                    HttpRequest(
+                        path = RawHttpEndpoint(asString = "/slash", method = HttpMethod.GET),
+                        queryParameters = QueryParameters(listOf("name" to "a b", "page" to "2")),
+                        headers = HttpHeaders.EMPTY,
+                        domain = "example.com",
+                        protocol = "https",
+                        sourceIp = "local",
+                    ),
+                    Execution.ID.generate(),
+                )
+                assertEquals(HttpStatus.TemporaryRedirect, resp.status)
+                assertEquals("/slash/?name=a+b&page=2", resp.headers[HttpHeader.Location]?.root)
+            }
+        }
+    }
+
+    @Test
     fun trailing_slash_redirects() {
         TestServer.test(
             settings = {
