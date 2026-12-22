@@ -61,4 +61,22 @@ class LocalWebSocketConnectionTest {
             assertEquals(80_000, connection.currentState)
         }
     }
+
+    @Test
+    fun message_published_right_after_subscribing_is_delivered() = runBlocking {
+        TestServer.test(settings = {}) {
+            TestServer.received.clear()
+            val request = TestServer.socket.test().request
+            @Suppress("UNCHECKED_CAST")
+            val channel = LocalPubSub("test", engine).string("topic") as PubSubChannel<Any?>
+            val connection = TestConnection(this@runBlocking, channel, request)
+            execute {
+                connection.subscribe(TestServer.topic.request())
+                channel.emit("right away")
+                withTimeoutOrNull(1_000) { while (TestServer.received.isEmpty()) delay(10) }
+                connection.unsubscribe(TestServer.topic.request())
+            }
+            assertEquals(listOf("right away"), TestServer.received.toList())
+        }
+    }
 }

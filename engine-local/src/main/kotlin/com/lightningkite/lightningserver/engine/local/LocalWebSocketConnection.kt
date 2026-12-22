@@ -11,6 +11,7 @@ import com.lightningkite.lightningserver.runtime.messageFromSubscriptionAsRoot
 import com.lightningkite.lightningserver.websockets.*
 import com.lightningkite.services.pubsub.PubSubChannel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
@@ -58,7 +59,8 @@ public abstract class LocalWebSocketConnection<PATH : PathSpec, STORAGE>(
         @Suppress("UNCHECKED_CAST")
         topic as WebSocketSubscriptionRequest<*, Any?>
         subscriptions.remove(topic)?.cancel()
-        subscriptions[topic] = scope.launch {
+        // Undispatched, so collecting has begun when this returns and a message published next isn't missed.
+        subscriptions[topic] = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             pubSub(topic).collect { value ->
                 // Each delivery is caused by the published message, not by whatever called subscribe(), so it
                 // runs as a root.
