@@ -60,7 +60,7 @@ public abstract class LocalWebSocketConnection<PATH : PathSpec, STORAGE>(
         topic as WebSocketSubscriptionRequest<*, Any?>
         subscriptions.remove(topic)?.cancel()
         // Undispatched, so collecting has begun when this returns and a message published next isn't missed.
-        subscriptions[topic] = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             pubSub(topic).collect { value ->
                 // Each delivery is caused by the published message, not by whatever called subscribe(), so it
                 // runs as a root.
@@ -71,6 +71,8 @@ public abstract class LocalWebSocketConnection<PATH : PathSpec, STORAGE>(
             }
             yield()
         }
+        // Not empty if another coroutine subscribed to the same topic since the removal above.
+        subscriptions.put(topic, job)?.cancel()
     }
 
     context(server: ServerRuntime)

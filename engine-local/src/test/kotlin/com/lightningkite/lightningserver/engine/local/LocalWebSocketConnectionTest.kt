@@ -79,4 +79,26 @@ class LocalWebSocketConnectionTest {
             assertEquals(listOf("right away"), TestServer.received.toList())
         }
     }
+
+    @Test
+    fun subscribing_twice_at_once_keeps_one_subscription() = runBlocking {
+        TestServer.test(settings = {}) {
+            val request = TestServer.socket.test().request
+            @Suppress("UNCHECKED_CAST")
+            val channel = LocalPubSub("test", engine).string("topic") as PubSubChannel<Any?>
+            val sockets = CoroutineScope(Dispatchers.Default)
+            execute {
+                repeat(200) {
+                    val connection = TestConnection(sockets, channel, request)
+                    coroutineScope {
+                        repeat(8) { launch(Dispatchers.Default) { connection.subscribe(TestServer.topic.request()) } }
+                    }
+                    connection.unsubscribe(TestServer.topic.request())
+                }
+            }
+            val leftOver = withTimeoutOrNull(1_000) { sockets.coroutineContext.job.children.toList().joinAll() }
+            assertEquals(Unit, leftOver, "unsubscribing left a subscription running")
+            sockets.cancel()
+        }
+    }
 }
