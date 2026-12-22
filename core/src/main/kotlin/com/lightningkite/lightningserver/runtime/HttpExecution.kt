@@ -15,7 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import java.net.URLEncoder
+import java.net.URI
 import kotlin.time.Duration
 
 // Pre-allocated TelemetryKey instance (backend caches by equality).
@@ -292,13 +292,11 @@ private suspend fun <PATH : PathSpec> ServerRuntime.routeHttpRequest(req: HttpRe
                         .let(::PathSegments),
                     req.path.method,
                 )
-                val altSegments = altSlashEndpoint.pathSegments
+                val altPath = "/" + altSlashEndpoint.pathSegments
                 // Browsers read a Location starting with two slashes as another host.
-                val startsWithTwoSlashes = altSegments.size > 1 && altSegments.first().isEmpty()
-                if (altSlashEndpoint.tryResolve() != null && !startsWithTwoSlashes)
-                    HttpResponse.pathMoved(to = "/" + altSegments.joinToString("/") {
-                        URLEncoder.encode(it, Charsets.UTF_8).replace("+", "%20")
-                    })
+                if (altSlashEndpoint.tryResolve() != null && !altPath.startsWith("//"))
+                    // Existing percent signs are kept, since an engine may pass the path still encoded.
+                    HttpResponse.pathMoved(to = URI(null, null, altPath, null).toASCIIString().replace("%25", "%"))
                 else
                     throw notFound
             } else throw notFound

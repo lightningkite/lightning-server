@@ -765,6 +765,8 @@ class ImplementationHelpersHandleTest {
                 Execution.ID.generate(),
             )
             assertEquals("/a/b", get("/a/b/").headers[HttpHeader.Location]?.toHttpString())
+            assertEquals("/a%20b/c%3Fd%23e:f", get("/a b/c?d#e:f/").headers[HttpHeader.Location]?.toHttpString())
+            assertEquals("/a%20b/c", get("/a%20b/c/").headers[HttpHeader.Location]?.toHttpString())
             for (path in listOf("//example.com/", "/\\example.com/x/", "/\t/example.com/")) {
                 val location = get(path).headers[HttpHeader.Location]?.toHttpString()?.filterNot { it.isISOControl() }
                 assertTrue(location == null || !Regex("^/[/\\\\]").containsMatchIn(location), "$path redirects to $location")
