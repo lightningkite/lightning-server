@@ -5,6 +5,7 @@ import com.lightningkite.lightningserver.definition.builder.ServerBuilder
 import com.lightningkite.lightningserver.notifications.events.event
 import com.lightningkite.lightningserver.notifications.subscriptions.NonCustomizableSubscriptions
 import com.lightningkite.lightningserver.notifications.subscriptions.subscribed
+import com.lightningkite.lightningserver.runtime.invoke
 import com.lightningkite.lightningserver.runtime.test.execute
 import com.lightningkite.lightningserver.runtime.test.test
 import com.lightningkite.lightningserver.settings.setStatic
@@ -257,6 +258,36 @@ class NotificationBatchingTest {
                 // Everything should now be sent
                 assertTrue(testEmail.sentEmails.isNotEmpty(), "Emails should be sent after refresh")
                 assertTrue(testSms.messageHistory.isNotEmpty(), "SMS should be sent after refresh")
+            }
+        }
+    }
+
+    @Test
+    fun `refresh sends every page of due notifications`() {
+        val clock = TestClock()
+        var testEmail: TestEmailService? = null
+
+        Server.test(
+            settings = { context ->
+                sms setStatic TestSMS("sms", context)
+                email setStatic TestEmailService("email", context).also { testEmail = it }
+            },
+            clock = { clock }
+        ) {
+            runBlocking {
+                val users = List(7) { TestUser(name = "User$it", email = "user$it@example.com", phone = "123456789$it") }
+                execute {
+                    Server.userInfo.table().insert(users)
+                    users.forEach { Notifications.allDelayed(TestModel(name = "M", ownerId = it._id)) }
+                }
+                clock.measuredFrom = clock.measuredFrom + 2.hours
+
+                execute { Notifications.Dispatcher.refreshNotifications.invoke(NotificationBulkDispatcher.BasicPager(0, 2)) }
+
+                assertEquals(
+                    users.map { it.email }.toSet(),
+                    testEmail!!.sentEmails.flatMap { it.to }.map { it.value.raw }.toSet()
+                )
             }
         }
     }

@@ -260,7 +260,8 @@ public abstract class NotificationBulkDispatcher<USER : HasId<UID>, UID : Compar
 
     /**
      * Pagination parameters for querying notifications.
-     * @property page The current page number (0-indexed)
+     * @property page How many pages this refresh has already sent. It doesn't offset the query: sent notifications
+     * no longer match it.
      * @property pageLimit The number of notifications per page
      */
     @Serializable
@@ -481,12 +482,18 @@ public abstract class NotificationBulkDispatcher<USER : HasId<UID>, UID : Compar
                 Modification<RunInstant> { it.instant assign now - 10.seconds /*10 seconds in the past, giving some overlap prevents issues with NotificationFrequency.Now*/ }
             )
 
+            // Sending a page marks it sent, which takes it out of the query, so the next page is found by where the
+            // last one ended.  Skipping a number of rows would pass over unsent ones.
+            var last: Notification<UID, CONTENT>? = null
             val endPage = runFor(timeout, startInfo.page) { currentPage ->
                 val pageNotifs = info
                     .table()
                     .find(
                         Condition.andNotNull(
                             additionalSendCondition,
+                            last?.let {
+                                (self.user gt it.user) or ((self.user eq it.user) and (self._id gt it._id))
+                            },
                             Condition.Or(
                                 self.email.notNull.shouldBeSentNow(lastRun, now),
                                 self.sms.notNull.shouldBeSentNow(lastRun, now),
@@ -499,7 +506,6 @@ public abstract class NotificationBulkDispatcher<USER : HasId<UID>, UID : Compar
                             it._id.ascending()
                         },
                         limit = startInfo.pageLimit,
-                        skip = startInfo.pageLimit * currentPage
                     )
                     .toList()
 
@@ -509,6 +515,7 @@ public abstract class NotificationBulkDispatcher<USER : HasId<UID>, UID : Compar
                 } else logger.debug { "${pageNotifs.size} notifications found on page $currentPage" }
 
                 sendNotifications(pageNotifs)
+                last = pageNotifs.last()
 
                 if (pageNotifs.size < startInfo.pageLimit) null
                 else currentPage + 1
