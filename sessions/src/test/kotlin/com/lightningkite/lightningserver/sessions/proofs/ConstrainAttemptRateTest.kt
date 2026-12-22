@@ -3,6 +3,8 @@ package com.lightningkite.lightningserver.sessions.proofs
 
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import java.util.concurrent.atomic.AtomicInteger
 import com.lightningkite.lightningserver.BadRequestException
@@ -16,6 +18,7 @@ import com.lightningkite.services.cache.Cache
 import com.lightningkite.services.cache.get
 import com.lightningkite.services.withClock
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Test
 import kotlin.test.*
 import kotlin.time.Clock
@@ -194,20 +197,33 @@ class ConstrainAttemptRateTest {
     }
 
     @Test
-    fun `successful attempts made at the same time leave no block or strike`() = runBlocking {
+    fun `attempts refused because others are running cause no strike`() = runBlocking {
         TestServer.test({}) {
             execute {
-                coroutineScope {
-                    repeat(30) {
-                        launch {
-                            runCatching {
-                                TestServer.cache().constrainAttemptRate("successes", count = 5) { delay(100) }
-                            }
-                        }
-                    }
+                val cache = TestServer.cache()
+                val results = coroutineScope {
+                    List(30) {
+                        async { runCatching { cache.constrainAttemptRate("successes", count = 5) { delay(100) } } }
+                    }.awaitAll()
                 }
-                assertEquals("ran", TestServer.cache().constrainAttemptRate("successes", count = 5) { "ran" })
-                assertEquals(null, TestServer.cache().get<Int>("successes-level"))
+                val refusals = results.mapNotNull { it.exceptionOrNull()?.message }
+                assertEquals(25, refusals.size)
+                assertTrue(refusals.all { "at the same time" in it }, refusals.toString())
+                assertEquals(null, cache.get<Int>("successes-level"))
+                assertEquals("ran", cache.constrainAttemptRate("successes", count = 5) { "ran" })
+            }
+        }
+    }
+
+    @Test
+    fun `cancelled attempts free their room`() = runBlocking {
+        TestServer.test({}) {
+            execute {
+                val cache = TestServer.cache()
+                repeat(10) {
+                    withTimeoutOrNull(5) { cache.constrainAttemptRate("cancelled", count = 3) { delay(10_000) } }
+                }
+                assertEquals("ran", cache.constrainAttemptRate("cancelled", count = 3) { "ran" })
             }
         }
     }
@@ -218,7 +234,7 @@ class ConstrainAttemptRateTest {
     }
 
     @Test
-    fun `returning out of the action counts as success`() = runBlocking {
+    fun `returning out of the action frees its room`() = runBlocking {
         TestServer.test({}) {
             repeat(10) {
                 assertEquals("returned", execute { TestServer.cache().returnFromAction("return") })

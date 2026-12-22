@@ -7,7 +7,9 @@ import com.lightningkite.lightningserver.runtime.ServerRuntime
 import com.lightningkite.lightningserver.runtime.now
 import com.lightningkite.services.cache.*
 import com.lightningkite.services.data.ExperimentalLightningServer
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.pow
 import kotlin.time.Duration
@@ -41,7 +43,7 @@ public class TooManyAttemptsException(message: String) : BadRequestException(mes
  *
  * The first block lasts [blocked], and each further time the limit is hit the block doubles, up to [maxBlocked]. The strike level is remembered for much longer than any block, so an attacker returning after a block lapses gets a longer one. A successful [action] clears the attempt counter and the strike level.
  *
- * An attempt counts from the moment it starts, so attempts still running take up room under [count] too. A cancelled attempt counts as failed. Returning out of [action] counts as success, so throw to report a failure.
+ * Attempts still running take up room under [count] too; an attempt refused only because of them doesn't lengthen the block. A cancelled attempt isn't counted.
  *
  * @param cacheKey The key to rate limit actions against.
  * @param count The number of attempts allowed in the [expires] time frame.
@@ -94,26 +96,30 @@ public suspend inline fun <R> Cache.constrainAttemptRate(
         throw TooManyAttemptsException("Too many attempts; please wait ${blockDuration.inWholeMinutes} minutes.")
     }
 
-    // The attempt is counted before it runs, so attempts made at the same time can't all see room under the limit.
-    // Going over it here isn't a strike: the attempts in the way may yet succeed.
-    if (this.add(cacheKey, 1, baseBlockDuration) > count)
-        throw TooManyAttemptsException("Too many attempts at the same time; please try again.")
-
-    var failed = false
+    // Attempts still running take up room under the limit, or attempts made at the same time would all get through.
+    // This counter is raised before the failures are read again, and lowered after a failure is recorded, so none is missed.
+    val runningKey = "$cacheKey-running"
     try {
-        return action()
-    } catch (e: Throwable) {
-        failed = true
-        if (e is CancellationException) throw e
-        delay(minFailureDuration - started.elapsedNow())
-        throw e
-    } finally {
-        // In a finally because a `return` inside the inlined action skips everything after the call.
-        if (!failed) {
-            remove(cacheKey)
-            // this technically is "incorrect", if user has failedAttempts=0 but level=5 because of above comment this won't reset level,
-            // I think it's a worthwhile trade-off to save a cache write while maintaining security, this is just unforgiving
-            if (failedAttempts != 0) remove(levelKey)
+        val running = this.add(runningKey, 1, baseBlockDuration)
+        if (running + (this.get<Int>(cacheKey) ?: 0) > count)
+            throw TooManyAttemptsException("Too many attempts at the same time; please wait a moment and try again.")
+
+        val result = try {
+            action()
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+            this.add(cacheKey, 1, baseBlockDuration)
+            delay(minFailureDuration - started.elapsedNow())
+            throw e
         }
+        if (failedAttempts != 0) {
+            // this technically is "incorrect", if user has failedAttempts=0 but level=5 because of above comment this won't reset level,
+            // I think it's a worthwhile trade-off to make the happy path faster while maintaining security, this is just unforgiving
+            remove(cacheKey)
+            remove(levelKey)
+        }
+        return result
+    } finally {
+        withContext(NonCancellable) { add(runningKey, -1, baseBlockDuration) }
     }
 }
