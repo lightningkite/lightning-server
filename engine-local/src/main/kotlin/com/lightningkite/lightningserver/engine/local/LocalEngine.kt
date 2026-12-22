@@ -29,6 +29,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 private val scheduleNameKey = TelemetryKey.OfString("schedule.name")
@@ -247,55 +248,55 @@ public abstract class LocalEngine(server: ServerDefinition) : EngineBase(server)
             @Suppress("OPT_IN_USAGE")
             val job = scope.launch {
                 while (true) {
-                    val upcomingRun = instrument("schedule.poll $name", TelemetryAttributes { put(scheduleNameKey, name) }) {
-                        cache.get<Long>("$name-nextRun") ?: run {
-                            val time = it.schedule.nextRunAfter(clock.now()).toEpochMilliseconds()
-                            cache.set<Long>("$name-nextRun", time)
-                            time
-                        }
-                    }
-                    delay((upcomingRun - clock.now().toEpochMilliseconds()).coerceAtLeast(1L))
-                    // After [upcomingRun] too, in case the delay ended a little early.
-                    val nextRun = it.schedule
-                        .nextRunAfter(maxOf(clock.now(), Instant.fromEpochMilliseconds(upcomingRun)))
-                        .toEpochMilliseconds()
-                    val lockAcquired = instrument("schedule.tick $name", TelemetryAttributes { put(scheduleNameKey, name) }) {
-                        if (cache.setIfNotExists("$name-lock", true, scheduleLockTtl)) {
-                            try {
-                                // An instance that gets the lock just after another finished this tick must not repeat it.
-                                val storedRun = cache.get<Long>("$name-nextRun")
-                                if (storedRun != null && storedRun != upcomingRun) return@instrument true
-
-                                logger.debug { "Running Schedule: $name" }
-                                try {
-                                    it.executeWithMetrics()
-                                } catch (e: Exception) {
-                                    // Already reported.  A failed tick still waits for the next scheduled run:
-                                    // leaving nextRun in the past would rerun a failing task in a tight loop.
-                                    // Only a cancellation of this loop itself (shutdown) skips that.
-                                    currentCoroutineContext().ensureActive()
-                                }
-                                cache.set<Long>("$name-nextRun", nextRun)
-                            } catch (e: CancellationException) {
-                                // Shutdown (or scope cancellation) interrupted this tick — honor it and stop the
-                                // loop rather than swallowing it. The lock is still released in `finally` below.
-                                throw e
-                            } catch (e: Exception) {
-                                logger.error(e) { "Schedule $name could not record its next run." }
-                            } finally {
-                                // Always release the lock, even if the tick was cancelled, so a mid-tick shutdown
-                                // can't leave "$name-lock" stuck until its TTL expires. NonCancellable guards ONLY this
-                                // fast cleanup — the task itself stays cooperatively cancellable, so a tick longer
-                                // than the shutdown window is interrupted (not run to completion uninterruptibly,
-                                // which would just be hard-killed dirty when the process exits).
-                                withContext(NonCancellable) { cache.remove("$name-lock") }
+                    try {
+                        val upcomingRun = instrument("schedule.poll $name", TelemetryAttributes { put(scheduleNameKey, name) }) {
+                            cache.get<Long>("$name-nextRun") ?: run {
+                                val time = it.schedule.nextRunAfter(clock.now()).toEpochMilliseconds()
+                                cache.set<Long>("$name-nextRun", time)
+                                time
                             }
-                            true
-                        } else {
-                            false
                         }
+                        delay((upcomingRun - clock.now().toEpochMilliseconds()).coerceAtLeast(1L))
+                        // After [upcomingRun] too, in case the delay ended a little early.
+                        val nextRun = it.schedule
+                            .nextRunAfter(maxOf(clock.now(), Instant.fromEpochMilliseconds(upcomingRun)))
+                            .toEpochMilliseconds()
+                        val lockAcquired = instrument("schedule.tick $name", TelemetryAttributes { put(scheduleNameKey, name) }) {
+                            if (cache.setIfNotExists("$name-lock", true, scheduleLockTtl)) {
+                                try {
+                                    // An instance that gets the lock just after another finished this tick must not repeat it.
+                                    val storedRun = cache.get<Long>("$name-nextRun")
+                                    if (storedRun != null && storedRun != upcomingRun) return@instrument true
+
+                                    logger.debug { "Running Schedule: $name" }
+                                    try {
+                                        it.executeWithMetrics()
+                                    } catch (e: Exception) {
+                                        // Already reported.  A failed tick still waits for the next scheduled run:
+                                        // leaving nextRun in the past would rerun a failing task in a tight loop.
+                                        // Only a cancellation of this loop itself (shutdown) skips that.
+                                        currentCoroutineContext().ensureActive()
+                                    }
+                                    cache.set<Long>("$name-nextRun", nextRun)
+                                } finally {
+                                    // Always release the lock, even if the tick was cancelled, so a mid-tick shutdown
+                                    // can't leave "$name-lock" stuck until its TTL expires. NonCancellable guards ONLY this
+                                    // fast cleanup — the task itself stays cooperatively cancellable, so a tick longer
+                                    // than the shutdown window is interrupted (not run to completion uninterruptibly,
+                                    // which would just be hard-killed dirty when the process exits).
+                                    withContext(NonCancellable) { cache.remove("$name-lock") }
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (!lockAcquired) delay(1000L)
+                    } catch (e: Exception) {
+                        currentCoroutineContext().ensureActive()
+                        logger.error(e) { "Schedule $name could not reach the engine cache.  Trying again in 5 seconds." }
+                        delay(5.seconds)
                     }
-                    if (!lockAcquired) delay(1000L)
                 }
             }
             scheduleJobs.add(job)

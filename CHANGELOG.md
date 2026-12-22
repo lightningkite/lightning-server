@@ -147,6 +147,7 @@ Each release groups entries under:
 - Local engines (Netty, Ktor, JDK) with an in-memory `PubSub`: a message published right after a WebSocket's `subscribe` returns is delivered. It could be missed while the subscription was still starting.
 - Local engines (Netty, Ktor, JDK): a cron schedule whose next run is computed during the hour repeated when daylight saving ends no longer runs continuously until that hour is over.
 - Local engines (Netty, Ktor, JDK) sharing an `engine-cache`: an instance that wakes just after another finished a short tick no longer runs the tick again. The tick's lock is created with its expiry, so a crash between the two can't leave it locked for good.
+- Local engines (Netty, Ktor, JDK): a schedule keeps running after its `engine-cache` fails, trying again every 5 seconds. One failed read used to stop the schedule until the server restarted.
 
 ### Tests
 

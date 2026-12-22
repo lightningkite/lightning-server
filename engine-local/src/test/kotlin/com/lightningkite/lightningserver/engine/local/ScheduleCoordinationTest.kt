@@ -102,6 +102,20 @@ class ScheduleCoordinationTest {
     }
 
     @Test
+    fun schedule_survives_the_cache_being_briefly_unreachable() {
+        val server = HourlyServer()
+        val engine = TestEngine(server.build()) { context -> FirstReadFailsCache(MapCache("test", context)) }
+        runBlocking { engine.cache.set<Long>(engine.nextRunKey, 0L) }
+
+        engine.startSchedulesForTest()
+        try {
+            assertTrue(waitUntil(15.seconds) { server.runs.get() > 0 }, "a failed cache read must not end the schedule")
+        } finally {
+            engine.shutdownForTest()
+        }
+    }
+
+    @Test
     fun cron_does_not_rerun_continuously_in_the_repeated_hour() {
         class FiveMinuteServer : ServerBuilder() {
             val runs = AtomicInteger(0)
