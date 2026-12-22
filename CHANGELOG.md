@@ -143,6 +143,7 @@ Each release groups entries under:
 - `refreshNotifications` sends every due notification when there is more than one page (200). Each page it sent shifted the rest forward, so the next page skipped as many, and those were never sent.
 - AWS Lambda: a WebSocket topic with more than 100 subscribed sockets delivers its messages. Reading the sockets' state went over DynamoDB's batch limit, so none of them got anything.
 - AWS Lambda: a socket that can't be closed while a topic message is delivered no longer keeps the message from the sockets after it.
+- Local engines (Netty, Ktor, JDK): a WebSocket subscribed to several topics keeps every state update. Topics deliver at the same time, and one update could overwrite another; with `MultiplexWebSocketHandler` that could lose a channel.
 
 ### Tests
 

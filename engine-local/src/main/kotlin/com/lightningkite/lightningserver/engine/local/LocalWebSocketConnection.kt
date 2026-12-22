@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * A webSocket connection held open in this process, backed by pub/sub for topic subscriptions.
@@ -29,23 +30,25 @@ public abstract class LocalWebSocketConnection<PATH : PathSpec, STORAGE>(
     private val scope: CoroutineScope,
     private val pubSub: (request: WebSocketSubscriptionRequest<*, Any?>) -> PubSubChannel<Any?>,
 ) : WebSocketConnection<PATH, STORAGE> {
+    // Each subscription delivers on its own coroutine, so state and subscriptions are used from several threads at once.
+    @Volatile
     override var currentState: STORAGE = startingState
+    private val stateLock = Any()
 
     context(server: ServerRuntime)
     override suspend fun repullState(): STORAGE = currentState
 
     context(server: ServerRuntime)
     override suspend fun queueStateUpdate(modification: (STORAGE) -> STORAGE) {
-        currentState = modification(currentState)
+        updateStateImmediately(modification)
     }
 
     context(server: ServerRuntime)
-    override suspend fun updateStateImmediately(modification: (STORAGE) -> STORAGE): STORAGE {
-        currentState = modification(currentState)
-        return currentState
+    override suspend fun updateStateImmediately(modification: (STORAGE) -> STORAGE): STORAGE = synchronized(stateLock) {
+        modification(currentState).also { currentState = it }
     }
 
-    private val subscriptions = HashMap<WebSocketSubscriptionRequest<*, *>, Job>()
+    private val subscriptions = ConcurrentHashMap<WebSocketSubscriptionRequest<*, *>, Job>()
 
     /** The topic subscriptions this connection currently holds. */
     public val activeSubscriptions: Set<WebSocketSubscriptionRequest<*, *>> get() = subscriptions.keys.toSet()
