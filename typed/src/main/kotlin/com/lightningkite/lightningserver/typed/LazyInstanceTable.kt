@@ -219,7 +219,7 @@ private class LazyInstanceTable<Model : HasId<ID>, ID : Comparable<ID>>(
  * Intercepts all changes sent to the database, including inserting, replacing, upserting, and updating. Deletions are not intercepted.
  *
  * **Warning**: Operations that fetch the lazy `instance` are not atomic, as we must retrieve the data before we can calculate the change.
- * The condition is checked again when writing, so a row that stopped matching it in between is not changed, and the operation reports no match.
+ * The condition is checked again when writing, so a row that stopped matching it in between is not changed: updates and replaces report no match, and an upsert tries to insert.
  * Other changes made to the row in between are not noticed.
  *
  * @param includeMassUpdates If `false` then [updateMany] and [updateManyIgnoringResult] will both be ignored by the interceptor.
