@@ -145,6 +145,7 @@ Each release groups entries under:
 - AWS Lambda: a socket that can't be closed while a topic message is delivered no longer keeps the message from the sockets after it.
 - Local engines (Netty, Ktor, JDK): a WebSocket subscribed to several topics keeps every state update. Topics deliver at the same time, and one update could overwrite another; with `MultiplexWebSocketHandler` that could lose a channel.
 - Local engines (Netty, Ktor, JDK) with an in-memory `PubSub`: a message published right after a WebSocket's `subscribe` returns is delivered. It could be missed while the subscription was still starting.
+- Local engines (Netty, Ktor, JDK): a cron schedule whose next run is computed during the hour repeated when daylight saving ends no longer runs continuously until that hour is over.
 
 ### Tests
 

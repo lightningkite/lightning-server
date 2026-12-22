@@ -229,43 +229,36 @@ public abstract class LocalEngine(server: ServerDefinition) : EngineBase(server)
             val it = locationed.value
             val name = location.toString()
 
-            fun Schedule.calculateNextRun(now: Instant): Long {
-                return when (this) {
-                    is Schedule.Frequency -> now.toEpochMilliseconds() + gap.inWholeMilliseconds
-                    is Schedule.Daily -> {
-                        val local = now.toLocalDateTime(zone)
-                        LocalDateTime(
-                            if (local.time > time)
-                                local.date.plus(DatePeriod(days = 1))
-                            else
-                                local.date,
-                            time
-                        )
-                            .toInstant(zone)
-                            .toEpochMilliseconds()
-                    }
+            // A local time in the hour repeated when daylight saving ends means its first occurrence, which can be
+            // before [after] even though its local time is later; those already had their run.
+            fun Schedule.nextRunAfter(after: Instant): Instant = when (this) {
+                is Schedule.Frequency -> after + gap
+                is Schedule.Daily ->
+                    generateSequence(after.toLocalDateTime(zone).date) { it.plus(DatePeriod(days = 1)) }
+                        .map { LocalDateTime(it, time).toInstant(zone) }
+                        .first { it > after }
 
-                    is Schedule.Cron -> now
-                        .toLocalDateTime(zone)
-                        .plus(cron)
-                        .toInstant(zone)
-                        .toEpochMilliseconds()
-                }
+                is Schedule.Cron ->
+                    generateSequence(after.toLocalDateTime(zone) + cron) { it + cron }
+                        .map { it.toInstant(zone) }
+                        .first { it > after }
             }
-
 
             @Suppress("OPT_IN_USAGE")
             val job = scope.launch {
                 while (true) {
                     val upcomingRun = instrument("schedule.poll $name", TelemetryAttributes { put(scheduleNameKey, name) }) {
                         cache.get<Long>("$name-nextRun") ?: run {
-                            val time = it.schedule.calculateNextRun(clock.now())
+                            val time = it.schedule.nextRunAfter(clock.now()).toEpochMilliseconds()
                             cache.set<Long>("$name-nextRun", time)
                             time
                         }
                     }
-                    delay((upcomingRun - System.currentTimeMillis()).coerceAtLeast(1L))
-                    val nextRun = it.schedule.calculateNextRun(clock.now())
+                    delay((upcomingRun - clock.now().toEpochMilliseconds()).coerceAtLeast(1L))
+                    // After [upcomingRun] too, in case the delay ended a little early.
+                    val nextRun = it.schedule
+                        .nextRunAfter(maxOf(clock.now(), Instant.fromEpochMilliseconds(upcomingRun)))
+                        .toEpochMilliseconds()
                     val lockAcquired = instrument("schedule.tick $name", TelemetryAttributes { put(scheduleNameKey, name) }) {
                         if (cache.setIfNotExists("$name-lock", true)) {
                             cache.set("$name-lock", true, scheduleLockTtl)
