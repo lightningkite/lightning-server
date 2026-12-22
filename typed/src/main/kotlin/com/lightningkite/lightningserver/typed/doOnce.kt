@@ -92,9 +92,11 @@ public fun startupOnce(
             val table = database().prepare(actionHasOccurredTable)
 
             if (table.get(newKey) == null) table.get(oldKey)?.let { old ->
-                table.insertOne(
-                    old.copy(_id = newKey)
-                )
+                try {
+                    table.insertOne(old.copy(_id = newKey))
+                } catch (_: UniqueViolationException) {
+                    // Another instance migrated it since the read above.
+                }
             }
         }
 
@@ -124,9 +126,11 @@ public fun predeployOnce(
             val table = database().prepare(actionHasOccurredTable)
 
             if (table.get(newKey) == null) table.get(oldKey)?.let { old ->
-                table.insertOne(
-                    old.copy(_id = newKey)
-                )
+                try {
+                    table.insertOne(old.copy(_id = newKey))
+                } catch (_: UniqueViolationException) {
+                    // Another instance migrated it since the read above.
+                }
             }
         }
 

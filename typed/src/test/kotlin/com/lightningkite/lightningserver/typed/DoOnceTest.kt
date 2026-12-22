@@ -4,6 +4,7 @@ package com.lightningkite.lightningserver.typed
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
 import com.lightningkite.lightningserver.runtime.test.execute
 import com.lightningkite.lightningserver.runtime.test.executePreDeployTasks
+import com.lightningkite.lightningserver.runtime.test.executeStartupTasks
 import com.lightningkite.lightningserver.runtime.test.test
 import com.lightningkite.services.database.*
 import kotlinx.coroutines.Dispatchers
@@ -305,6 +306,29 @@ class DoOnceTest {
                     }
                 }
                 assertEquals(1, runs.get())
+            }
+        }
+    }
+
+    object MigratingServer : ServerBuilder() {
+        val database = setting("database", Database.Settings())
+        val renamed = path.path("area").path("renamed") bind startupOnce(database, migrateKey = true) {
+            fail("It already ran under the old key")
+        }
+    }
+
+    @Test
+    fun `instances starting together can both migrate a key`() = runBlocking {
+        MigratingServer.test({}) {
+            val table = database().prepare(actionTable)
+            val done = execute { com.lightningkite.lightningserver.runtime.now() }
+            table.insertOne(ActionHasOccurred(_id = "renamed", started = done, completed = done))
+            repeat(200) {
+                table.deleteManyIgnoringOld(Condition<ActionHasOccurred> { it._id neq "renamed" })
+                coroutineScope {
+                    repeat(8) { launch(Dispatchers.Default) { executeStartupTasks() } }
+                }
+                assertEquals(2, table.count())
             }
         }
     }
