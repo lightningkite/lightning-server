@@ -65,13 +65,14 @@ private val authorizationMethod = TelemetryKey.OfString("authorization.method")
  *
  * @param principal Defines how subjects are identified and authorized.
  * @param database Provides the database where sessions are stored.
- * @param tokenFormat Provides the token encoding strategy, [PrivateTinyTokenFormat] by default.
+ * @param tokenFormat Provides the token encoding strategy, [PrivateTinyTokenFormat] by default. Wrap yours in
+ *   [Runtime.Cached]: a format holds its derived keys, and every authenticated request reads a token.
  * @param tokenInvalidationChecks Whether access tokens can be revoked before they expire.
  */
 public abstract class SessionManager<SUBJECT : HasId<ID>, ID : Comparable<ID>>(
     public val principal: PrincipalType<SUBJECT, ID>,
     database: Runtime<Database>,
-    public val tokenFormat: Runtime<TokenFormat> = Runtime { PrivateTinyTokenFormat() },
+    public val tokenFormat: Runtime<TokenFormat> = Runtime.Cached { PrivateTinyTokenFormat() },
     private val cache: Runtime<Cache>? = null,
     public val tokenInvalidationChecks: Boolean = false,
     /**

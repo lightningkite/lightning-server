@@ -401,7 +401,7 @@ val auth = path.path("auth") module object : AuthEndpoints<Account, Uuid>(
     principal = AccountAuth,
     database = database,
     cache = cache,
-    tokenFormat = Runtime { JwtTokenFormat() },
+    tokenFormat = Runtime.Cached { JwtTokenFormat() },
 ) { /* ... */ }
 ```
 

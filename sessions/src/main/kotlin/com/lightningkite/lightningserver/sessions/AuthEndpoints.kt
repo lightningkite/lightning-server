@@ -41,7 +41,7 @@ public abstract class AuthEndpoints<SUBJECT : HasId<ID>, ID : Comparable<ID>>(
     principal: PrincipalType<SUBJECT, ID>,
     database: Runtime<Database>,
     private val cache: Runtime<Cache>,
-    tokenFormat: Runtime<TokenFormat> = Runtime { PrivateTinyTokenFormat() },
+    tokenFormat: Runtime<TokenFormat> = Runtime.Cached { PrivateTinyTokenFormat() },
     tokenInvalidationChecks: Boolean = false,
     refreshTokenCookieSecure: Runtime<Boolean> = Runtime { true },
     acceptRefreshTokenAsBearer: Runtime<Boolean> = Runtime { false },

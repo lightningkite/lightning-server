@@ -25,7 +25,6 @@ import com.lightningkite.lightningserver.runtime.test.execute
 import com.lightningkite.lightningserver.runtime.test.test
 import com.lightningkite.lightningserver.serialization.registerBasicMediaTypeCoders
 import com.lightningkite.lightningserver.runtime.Execution
-import com.lightningkite.lightningserver.sessions.token.PrivateTinyTokenFormat
 import com.lightningkite.lightningserver.settings.set
 import com.lightningkite.lightningserver.typed.AuthAccess
 import com.lightningkite.lightningserver.typed.ModelRestEndpoints
@@ -94,7 +93,6 @@ class SessionManagerTest {
     ) : SessionManager<SessionTestUser, Uuid>(
         principal = SessionTestUser,
         database = database,
-        tokenFormat = Runtime { PrivateTinyTokenFormat() },
         cache = cache,
         sessionSignals = sessionSignals,
         refreshTokenCookieSecure = refreshTokenCookieSecure,
@@ -145,6 +143,20 @@ class SessionManagerTest {
                 assertNotNull(refreshToken.string)
                 assertEquals("SessionTestUser", refreshToken.type)
                 assertEquals(session._id, refreshToken._id)
+            }
+        }
+    }
+
+    @Test
+    fun `the default token format is built once`() = runBlocking {
+        object : ServerBuilder() {
+            val database = setting("database", Database.Settings("ram"))
+            val cache = setting("cache", Cache.Settings("ram"))
+
+            val sessions = path.path("auth") include TestSessionManager(database = database, cache = cache)
+        }.let { server ->
+            server.test({}) {
+                assertSame(server.sessions.tokenFormat(), server.sessions.tokenFormat())
             }
         }
     }

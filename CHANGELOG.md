@@ -88,6 +88,7 @@ Each release groups entries under:
 
 ### Behavior
 
+- The default `tokenFormat` of `SessionManager` and `AuthEndpoints` is built once per engine, so it no longer derives its encryption key again for each authenticated request. If you pass your own, such as `Runtime { JwtTokenFormat() }`, wrap it in `Runtime.Cached`.
 - `RateLimitInterceptor` checks and charges each request a client made on its own: requests the engine received, each `/meta/bulk` part, and each socket connect, multiplexed virtual sockets included. Internal endpoint calls are no longer charged separately, and later socket phases never are. Pass your `MetaEndpoints`' `bulk` in `exempt` and the `MultiplexWebSocketHandler` in `exemptSockets`, or the wrapper is charged as well as its parts. A 429 carries `Retry-After` and the rate-limit headers, and a bulk response reports the furthest any of its parts reserved or was told to wait.
 - A request `RateLimitInterceptor` rejects is charged `borrowTime`, so a caller retrying more often than that while blocked stays blocked. Its cache entries now live until they fall `leeway` behind, instead of a fixed 15 minutes that forgave larger debts.
 - An exception thrown by an `ExecutionInterceptor` during an HTTP execution goes through the server's exception handler, so an `HttpStatusException` keeps its status instead of becoming a bare 500. When it is thrown before the HTTP chain ran, the error response still runs through that chain and gets CORS and security headers.
