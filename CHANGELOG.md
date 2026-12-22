@@ -92,7 +92,7 @@ Each release groups entries under:
 - A request `RateLimitInterceptor` rejects is charged `borrowTime`, so a caller retrying more often than that while blocked stays blocked. Its cache entries now live until they fall `leeway` behind, instead of a fixed 15 minutes that forgave larger debts.
 - The redirect that corrects a trailing slash percent-encodes characters that aren't allowed in a URL path. A path that starts with an empty segment gets a 404 instead of a redirect.
 - A masquerade's `Authentication` starts with an empty `cache`, so `fetch()` returns its own subject, and its `rawId` is the canonical form of the ID.
-- `constrainAttemptRate`: attempts still running take up room under `count`, along with failed ones. An attempt refused only because of running ones doesn't lengthen the block. It is inline, so apps get this when they are recompiled.
+- `constrainAttemptRate`: attempts still running take up room under `count`, along with failed ones. An attempt refused only because of running ones doesn't lengthen the block. Its helper cache entries are named by prefix rather than suffix, so blocks forget their doubling once, on upgrade. It is inline, so apps get this when they are recompiled.
 - `PinHandler.assert` counts an attempt when it starts, and its attempt counter always expires.
 - Password, TOTP and backup code proofs given a `<Principal>/_id` use the ID's canonical form, so an upper-case UUID works like any other, and a malformed ID is a 400. Added `PrincipalType.canonicalPropertyValue(property, value)`, which does this.
 - `PrivateTinyTokenFormat` and `PublicTinyTokenFormat` throw `TokenException` for a token whose content is malformed or names another principal type than its prefix, so the client gets a 401 instead of a 500.

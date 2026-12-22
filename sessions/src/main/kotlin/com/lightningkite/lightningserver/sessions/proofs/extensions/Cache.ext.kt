@@ -66,8 +66,9 @@ public suspend inline fun <R> Cache.constrainAttemptRate(
 ): R {
     val started = TimeSource.Monotonic.markNow()
 
-    val startKey = "$cacheKey-start-time"
-    val levelKey = "$cacheKey-level"
+    // Prefixes, since a cacheKey often ends in text from the client, which could otherwise name another key's entries.
+    val startKey = "start-time-$cacheKey"
+    val levelKey = "level-$cacheKey"
 
     // The block window must never be shorter than the attempt window, or a blocked attacker could
     // simply wait out the block and immediately get a fresh batch of attempts. This is the block
@@ -98,7 +99,7 @@ public suspend inline fun <R> Cache.constrainAttemptRate(
 
     // Attempts still running take up room under the limit, or attempts made at the same time would all get through.
     // This counter is raised before the failures are read again, and lowered after a failure is recorded, so none is missed.
-    val runningKey = "$cacheKey-running"
+    val runningKey = "running-$cacheKey"
     try {
         val running = this.add(runningKey, 1, baseBlockDuration)
         if (running + (this.get<Int>(cacheKey) ?: 0) > count)

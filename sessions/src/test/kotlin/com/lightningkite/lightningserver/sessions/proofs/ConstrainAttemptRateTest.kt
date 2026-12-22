@@ -209,7 +209,7 @@ class ConstrainAttemptRateTest {
                 val refusals = results.mapNotNull { it.exceptionOrNull()?.message }
                 assertEquals(25, refusals.size)
                 assertTrue(refusals.all { "at the same time" in it }, refusals.toString())
-                assertEquals(null, cache.get<Int>("successes-level"))
+                assertEquals(null, cache.get<Int>("level-successes"))
                 assertEquals("ran", cache.constrainAttemptRate("successes", count = 5) { "ran" })
             }
         }
@@ -224,6 +224,22 @@ class ConstrainAttemptRateTest {
                     withTimeoutOrNull(5) { cache.constrainAttemptRate("cancelled", count = 3) { delay(10_000) } }
                 }
                 assertEquals("ran", cache.constrainAttemptRate("cancelled", count = 3) { "ran" })
+            }
+        }
+    }
+
+    @Test
+    fun `keys that extend another key are independent of it`() = runBlocking {
+        val clock = MutableClock()
+        TestServer.test(settings = {}, clock = { clock }) {
+            withClock(clock) {
+                val cache = TestServer.cache()
+                execute { cache.hitLimit("name", count = 3, blocked = 10.minutes) }
+                clock.advance(11.minutes)
+                for (suffix in listOf("level", "start-time", "running"))
+                    execute { cache.constrainAttemptRate("name-$suffix", count = 3) { } }
+                val second = execute { cache.hitLimit("name", count = 3, blocked = 10.minutes) }
+                assertTrue(second.contains("20 minutes"), second)
             }
         }
     }
