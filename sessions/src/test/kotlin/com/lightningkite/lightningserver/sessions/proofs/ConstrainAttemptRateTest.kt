@@ -244,6 +244,23 @@ class ConstrainAttemptRateTest {
         }
     }
 
+    @Test
+    fun `room held by a crashed server expires while attempts continue`() = runBlocking {
+        val clock = MutableClock()
+        TestServer.test(settings = {}, clock = { clock }) {
+            withClock(clock) {
+                val cache = TestServer.cache()
+                execute { cache.add("running-crashed", 3, 5.minutes) }
+                repeat(4) {
+                    clock.advance(1.minutes)
+                    assertFailsWith<BadRequestException> { execute { cache.constrainAttemptRate("crashed", count = 3) { } } }
+                }
+                clock.advance(2.minutes)
+                assertEquals("ran", execute { cache.constrainAttemptRate("crashed", count = 3) { "ran" } })
+            }
+        }
+    }
+
     context(server: ServerRuntime)
     private suspend fun Cache.returnFromAction(key: String): String {
         constrainAttemptRate(key, count = 3, minFailureDuration = 0.seconds) { return "returned" }

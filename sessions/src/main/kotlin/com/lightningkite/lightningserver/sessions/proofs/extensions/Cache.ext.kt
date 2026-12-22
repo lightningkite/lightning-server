@@ -100,10 +100,12 @@ public suspend inline fun <R> Cache.constrainAttemptRate(
     // Attempts still running take up room under the limit, or attempts made at the same time would all get through.
     // This counter is raised before the failures are read again, and lowered after a failure is recorded, so none is missed.
     val runningKey = "running-$cacheKey"
+    val busy = "Too many attempts at the same time; please wait and try again."
+    // Refused without writing, so that room held by a server that crashed expires even while the client keeps trying.
+    if ((this.get<Int>(runningKey) ?: 0) + failedAttempts >= count) throw TooManyAttemptsException(busy)
+    val running = withContext(NonCancellable) { add(runningKey, 1, baseBlockDuration) }
     try {
-        val running = this.add(runningKey, 1, baseBlockDuration)
-        if (running + (this.get<Int>(cacheKey) ?: 0) > count)
-            throw TooManyAttemptsException("Too many attempts at the same time; please wait a moment and try again.")
+        if (running + (this.get<Int>(cacheKey) ?: 0) > count) throw TooManyAttemptsException(busy)
 
         val result = try {
             action()
