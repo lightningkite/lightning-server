@@ -125,6 +125,8 @@ public class PasswordProofEndpoints(
         id: ID,
         password: EstablishPassword,
     ) {
+        // secureHash() would store it as it is instead of hashing it.
+        if (password.password.isSlowHash()) throw BadRequestException("That password can't be used. Please choose another.")
         val now = now()
         val secret = PasswordSecret(
             subjectId = subject.idString(id),

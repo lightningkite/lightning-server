@@ -617,4 +617,34 @@ class PasswordProofEndpointsTest {
             }
         }
     }
+
+    @Test
+    fun `establish rejects a password in the format of a stored hash`() = runBlocking {
+        TestUser.users.clear()
+        val userId = Uuid.random()
+        TestUser.users[userId] = TestUser(userId, "test@example.com")
+
+        object : ServerBuilder() {
+            val database = setting("database", Database.Settings("ram"))
+            val cache = setting("cache", Cache.Settings("ram"))
+
+            init {
+                registerBasicMediaTypeCoders()
+                register(TestUser)
+            }
+
+            val passwordProof = path.path("auth").path("password") include PasswordProofEndpoints(
+                database = database,
+                cache = cache,
+                proofSigner = RuntimeDeferred.Cached { testBasis.signer("proof") },
+            )
+        }.let { server ->
+            server.test({}) {
+                val hash = "some password".secureHash()
+                assertFailsWith<BadRequestException> {
+                    execute { server.passwordProof.establish(TestUser, userId, EstablishPassword(hash)) }
+                }
+            }
+        }
+    }
 }
