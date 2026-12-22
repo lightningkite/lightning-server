@@ -38,7 +38,11 @@ public suspend fun doOnce(
 
     val existing = table.get(key)
     if (existing == null) {
-        table.insertOne(ActionHasOccurred(_id = key, started = now()))
+        try {
+            table.insertOne(ActionHasOccurred(_id = key, started = now()))
+        } catch (_: UniqueViolationException) {
+            return // Another instance started it since the read above.
+        }
     } else {
         val lock = table.updateOne(
             Condition<ActionHasOccurred> {

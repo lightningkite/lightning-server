@@ -6,7 +6,11 @@ import com.lightningkite.lightningserver.runtime.test.execute
 import com.lightningkite.lightningserver.runtime.test.executePreDeployTasks
 import com.lightningkite.lightningserver.runtime.test.test
 import com.lightningkite.services.database.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
 import kotlin.time.Duration.Companion.seconds
 
@@ -285,6 +289,23 @@ class DoOnceTest {
             val table = database().table(actionTable)
             val record = table.get("custom-timeout-test")
             assertNotNull(record?.completed)
+        }
+    }
+
+    @Test
+    fun `instances starting together run the action once without failing`() = runBlocking {
+        TestServer.test({}) {
+            repeat(200) { round ->
+                val runs = AtomicInteger(0)
+                coroutineScope {
+                    repeat(8) {
+                        launch(Dispatchers.Default) {
+                            execute { doOnce(key = "together-$round", database = database) { runs.incrementAndGet() } }
+                        }
+                    }
+                }
+                assertEquals(1, runs.get())
+            }
         }
     }
 }
