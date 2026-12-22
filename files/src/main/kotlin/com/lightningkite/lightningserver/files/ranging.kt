@@ -30,11 +30,11 @@ public sealed interface HttpRange {
      * */
     public data class Bounded(val rangeStart: Long, val rangeEnd: Long) : HttpRange {
         // RFC 9110: both ends are inclusive, so `bytes=0-0` is one byte and `bytes=100-109` is ten. This is the byte
-        // count the body must carry to match the `Content-Range: bytes start-end/total` header the endpoint sends.
+        // count asked for; a resource that ends sooner has fewer.
         val size: Long get() = rangeEnd - rangeStart + 1
 
         override fun rangeStart(resourceSize: Long): Long = rangeStart
-        override fun rangeEnd(resourceSize: Long): Long = rangeEnd
+        override fun rangeEnd(resourceSize: Long): Long = minOf(rangeEnd, resourceSize - 1)
     }
 
     /**
@@ -49,7 +49,7 @@ public sealed interface HttpRange {
      * A range of the form `-<suffix-length>`. Retrieves the last [suffixLength] units of the resource.
      * */
     public data class Last(val suffixLength: Long) : HttpRange {
-        override fun rangeStart(resourceSize: Long): Long = resourceSize - suffixLength
+        override fun rangeStart(resourceSize: Long): Long = maxOf(resourceSize - suffixLength, 0)
         override fun rangeEnd(resourceSize: Long): Long = resourceSize - 1
     }
 
@@ -138,11 +138,11 @@ public suspend fun TypedData.getRange(range: HttpRange, dataSize: Long): TypedDa
                 // source into a slicing sink that drops everything before the range and forwards only the window.
                 // (This still *reads* through the whole upstream — post-hoc slicing can't seek — but heap stays flat,
                 // which is what matters for large media served from a streaming source.)
+                val start = range.rangeStart(dataSize)
                 val bytesToForward: Long = when (range) {
-                    is HttpRange.Bounded -> range.size
+                    is HttpRange.Bounded -> range.rangeEnd(dataSize) - start + 1
                     is HttpRange.Last, is HttpRange.UntilEnd -> RANGE_UNTIL_END
                 }
-                val start = range.rangeStart(dataSize)
                 Data.SuspendingSink(size = bytesToForward.takeIf { it != RANGE_UNTIL_END }) { out ->
                     data.writeSuspending(RangeSlicingSink(out, skip = start, forward = bytesToForward))
                 }
@@ -193,8 +193,9 @@ public suspend fun TypedData.getRanges(
                     source.skip(range.rangeStart(dataSize) - pos)
                     when (range) {
                         is HttpRange.Bounded -> {
-                            sink.write(source, range.size)
-                            pos = range.rangeEnd + 1
+                            val end = range.rangeEnd(dataSize)
+                            sink.write(source, end - range.rangeStart + 1)
+                            pos = end + 1
                             sink.writeString(LINE_FEED)
                         }
 

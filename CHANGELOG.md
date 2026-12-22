@@ -138,6 +138,7 @@ Each release groups entries under:
 - The redirect that corrects a trailing slash keeps the query string.
 - A HEAD request answered by a GET handler closes the body it drops. Each one used to leak the open file or connection behind a streamed body.
 - `MultiplexWebSocketHandler`: a channel that throws while handling a topic message is closed by itself, as it is for client messages. It used to close the whole socket and keep the message from the channels after it.
+- `FileSystemEndpoints` cuts a range that runs past the end of the file to fit, as RFC 9110 asks, instead of answering 416. Media players ask for `bytes=0-1048575` without knowing the size, so files smaller than that failed. `HttpRange.rangeStart(size)` and `rangeEnd(size)` now stay within the resource.
 
 ### Tests
 

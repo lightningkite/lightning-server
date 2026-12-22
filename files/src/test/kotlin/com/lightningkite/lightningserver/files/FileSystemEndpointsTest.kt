@@ -121,9 +121,11 @@ class FileSystemEndpointsTest {
                 database set Database.Settings()
             }
         ) {
+            val text = List(1000) { it }.joinToString("")
+            val size = text.length
             val file = files().root.then("test.txt")
             file.put(
-                TypedData.text(List(1000) { it }.joinToString(""), MediaType.Text.Plain)
+                TypedData.text(text, MediaType.Text.Plain)
             )
 
             val serialized = engine.externalSerialization.stringArrayFormat.encodeToString(
@@ -138,23 +140,31 @@ class FileSystemEndpointsTest {
                 serialized.substringBefore('?').substringAfter("://").substringAfter("/")
             ) { it.http[HttpMethod.GET] }!!
 
-            suspend fun testRange(header: String) {
-                val response = Server.served.fetch.test(
-                    trailingWildcard = match.path.trailingSegments,
-                    queryParameters = QueryParameters.parse(serialized.substringAfter('?')),
-                    headers = HttpHeaders(
-                        HttpHeader.Range to "bytes=$header"
-                    )
-                )
+            suspend fun fetch(range: String) = Server.served.fetch.test(
+                trailingWildcard = match.path.trailingSegments,
+                queryParameters = QueryParameters.parse(serialized.substringAfter('?')),
+                headers = HttpHeaders(HttpHeader.Range to "bytes=$range")
+            )
 
-                println("$header -> ${response.body?.text()}")
+            suspend fun assertPart(range: String, start: Int, end: Int) {
+                val response = fetch(range)
+                assertEquals(HttpStatus.PartialContent, response.status, range)
+                assertEquals("bytes $start-$end/$size", response.headers[HttpHeader.ContentRange]?.root, range)
+                assertEquals(text.substring(start..end), response.body?.text(), range)
             }
 
-            testRange("0-100")
-            testRange("50-100")
-            testRange("900-")
-            testRange("-10")
-            testRange("0-10, 30-50, 70-90, -10")
+            assertPart("0-100", 0, 100)
+            assertPart("50-100", 50, 100)
+            assertPart("900-", 900, size - 1)
+            assertPart("-10", size - 10, size - 1)
+
+            // Players ask for a first chunk without knowing the size: a range past the end is cut to fit (RFC 9110 14.1.2).
+            assertPart("0-1048575", 0, size - 1)
+            assertPart("100-$size", 100, size - 1)
+            assertPart("-1048576", 0, size - 1)
+
+            assertEquals(HttpStatus.RequestedRangeNotSatisfiable, fetch("$size-").status)
+            assertEquals(text, fetch("0-10, 30-50, 70-90, -10").body?.text())
         }
     }
 }
