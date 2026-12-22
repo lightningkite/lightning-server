@@ -326,7 +326,7 @@ public class BackupCodeEndpoints(
                 // identifier so that case/whitespace variants of the same account share one bucket. Keying on
                 // the raw value would let an attacker dodge the limiter (and its exponential backoff) simply
                 // by varying case or whitespace.
-                val normalizedValue = handler.normalizePropertyValue(input.property, input.value)
+                val normalizedValue = handler.canonicalPropertyValue(input.property, input.value)
                 cache().constrainProofAttemptRate(
                     cacheKey = "backup-code-count-${input.property}-${normalizedValue}",
                     method = info,

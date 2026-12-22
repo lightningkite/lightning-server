@@ -188,7 +188,7 @@ public class TimeBasedOTPProofEndpoints(
                 // identifier so that case/whitespace variants of the same account share one bucket. Keying on
                 // the raw value would let an attacker dodge the limiter (and its exponential backoff) simply
                 // by varying case or whitespace.
-                val normalizedValue = handler.normalizePropertyValue(input.property, input.value)
+                val normalizedValue = handler.canonicalPropertyValue(input.property, input.value)
                 cache().constrainProofAttemptRate(
                     cacheKey = attemptKey(input.property, normalizedValue),
                     method = info,
@@ -253,7 +253,7 @@ public class TimeBasedOTPProofEndpoints(
                 val handler = serverRuntime.server.principalTypes[auth.principalName]
                     ?: throw IllegalArgumentException("No subject ${auth.principalName} recognized")
                 cache().constrainProofAttemptRate(
-                    cacheKey = attemptKey(property, handler.normalizePropertyValue(property, auth.rawId)),
+                    cacheKey = attemptKey(property, handler.canonicalPropertyValue(property, auth.rawId)),
                     method = info,
                     request = request,
                 ) {

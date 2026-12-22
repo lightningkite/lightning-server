@@ -1,6 +1,7 @@
 // by Claude
 package com.lightningkite.lightningserver.auth
 
+import com.lightningkite.lightningserver.BadRequestException
 import com.lightningkite.lightningserver.definition.builder.ServerBuilder
 import com.lightningkite.lightningserver.runtime.ServerRuntime
 import com.lightningkite.lightningserver.runtime.engine
@@ -743,6 +744,23 @@ class PrincipalTypeTest {
             assertEquals(TestPrincipal, execute { principalTypeFor<TestPrincipal, Uuid>() })
             assertEquals(IntIdPrincipal, execute { principalTypeFor<IntIdPrincipal, Int>() })
             assertEquals(StringIdPrincipal, execute { principalTypeFor<StringIdPrincipal, String>() })
+        }
+    }
+
+    @Test
+    fun `canonicalPropertyValue gives every spelling of an id one form`() = runBlocking {
+        object : ServerBuilder() {
+            init {
+                register(TestPrincipal)
+            }
+        }.test({}) {
+            execute {
+                val id = Uuid.random()
+                for (spelling in listOf(id.toString(), id.toString().uppercase(), id.toHexString()))
+                    assertEquals(id.toString(), TestPrincipal.canonicalPropertyValue("TestPrincipal/_id", spelling))
+                assertFailsWith<BadRequestException> { TestPrincipal.canonicalPropertyValue("TestPrincipal/_id", "nonsense") }
+                assertEquals("Some@Example.com", TestPrincipal.canonicalPropertyValue("other", "Some@Example.com"))
+            }
         }
     }
 }

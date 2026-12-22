@@ -1,5 +1,6 @@
 package com.lightningkite.lightningserver.auth
 
+import com.lightningkite.lightningserver.BadRequestException
 import com.lightningkite.lightningserver.runtime.Engine
 import com.lightningkite.lightningserver.runtime.ServerRuntime
 import com.lightningkite.services.database.HasId
@@ -8,6 +9,24 @@ import com.lightningkite.services.database.HasId
 context(server: Engine)
 public fun <ID : Comparable<ID>> PrincipalType<*, ID>.idString(id: ID): String =
     server.internalSerialization.stringArrayFormat.encodeToString(idSerializer, id)
+
+/**
+ * Returns [value] normalized by [PrincipalType.normalizePropertyValue] and, if [property] is the ID, rewritten to the
+ * same form as [idString], so that every spelling of an ID (such as an upper-case UUID) gives the same result.
+ *
+ * @throws BadRequestException if [property] is the ID and [value] isn't one.
+ */
+context(server: Engine)
+public fun <ID : Comparable<ID>> PrincipalType<*, ID>.canonicalPropertyValue(property: String, value: String): String {
+    val normalized = normalizePropertyValue(property, value)
+    if (property != "$name/_id") return normalized
+    val id = try {
+        server.internalSerialization.stringArrayFormat.decodeFromString(idSerializer, normalized)
+    } catch (e: IllegalArgumentException) {
+        throw BadRequestException("Invalid $property", cause = e)
+    }
+    return idString(id)
+}
 
 context(server: ServerRuntime)
 public suspend fun <T : HasId<ID>, ID : Comparable<ID>> PrincipalType<T, ID>.fetchUserIdString(

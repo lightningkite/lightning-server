@@ -578,4 +578,43 @@ class PasswordProofEndpointsTest {
             }
         }
     }
+
+    @Test
+    fun `spellings of one id share an attempt limit`() = runBlocking {
+        TestUser.users.clear()
+        val userId = Uuid.random()
+        TestUser.users[userId] = TestUser(userId, "test@example.com")
+
+        object : ServerBuilder() {
+            val database = setting("database", Database.Settings("ram"))
+            val cache = setting("cache", Cache.Settings("ram"))
+
+            init {
+                registerBasicMediaTypeCoders()
+                register(TestUser)
+            }
+
+            val passwordProof = path.path("auth").path("password") include PasswordProofEndpoints(
+                database = database,
+                cache = cache,
+                proofSigner = RuntimeDeferred.Cached { testBasis.signer("proof") },
+            )
+        }.let { server ->
+            server.test({}) {
+                execute { server.passwordProof.establish(TestUser, userId, EstablishPassword("correctPassword")) }
+                suspend fun prove(id: String, password: String) = server.passwordProof.prove.test(
+                    null, IdentificationAndPassword("TestUser", "TestUser/_id", id, password)
+                )
+
+                val dashed = userId.toString()
+                val hex = userId.toHexString()
+
+                listOf(dashed, dashed.uppercase(), hex, hex.uppercase(), dashed.replaceFirstChar { it.uppercase() }).forEach {
+                    assertFailsWith<BadRequestException> { prove(it, "wrongPassword") }
+                }
+                val refused = assertFailsWith<BadRequestException> { prove(dashed, "correctPassword") }
+                assertTrue(refused.message.startsWith("Too many attempts"), refused.message)
+            }
+        }
+    }
 }
