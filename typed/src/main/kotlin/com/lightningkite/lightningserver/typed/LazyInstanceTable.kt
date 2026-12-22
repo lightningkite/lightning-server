@@ -41,14 +41,11 @@ private class LazyInstanceTable<Model : HasId<ID>, ID : Comparable<ID>>(
         fun cached(): T? = cached
     }
 
-    private val wrapsPermissions = generateSequence(wraps) { it.wraps }.any { it is ModelPermissionsTable }
     private val idField = serializer._id()
 
-    private fun Condition<Model>.onInstance(instance: Model): Condition<Model> {
-        val idEqual = Condition.OnField(idField, Condition.Equal(instance._id))
-        return if (wrapsPermissions) Condition.And(this, idEqual)   // maintain full condition for permissions
-        else idEqual
-    }
+    // Keeps the original condition because the row may have changed since it was read.
+    private fun Condition<Model>.onInstance(instance: Model): Condition<Model> =
+        Condition.And(this, Condition.OnField(idField, Condition.Equal(instance._id)))
 
     private fun Condition<Model>.onInstance(instance: LazyInstance<Model>): Condition<Model> =
         instance.cached()?.let { // instance retrieved, make sure we only modify the same instance retrieved
@@ -170,7 +167,7 @@ private class LazyInstanceTable<Model : HasId<ID>, ID : Comparable<ID>>(
                             for (model in instances.drop(1)) add(
                                 wraps.updateOne(condition.onInstance(model), interceptor(Runtime.Constant(model), modification))
                             )
-                        }
+                        }.filter { it.old != null } // rows that stopped matching weren't changed
                     )
                 }
                 ?: wraps.updateMany(condition, updatedModForFirst)
@@ -222,6 +219,8 @@ private class LazyInstanceTable<Model : HasId<ID>, ID : Comparable<ID>>(
  * Intercepts all changes sent to the database, including inserting, replacing, upserting, and updating. Deletions are not intercepted.
  *
  * **Warning**: Operations that fetch the lazy `instance` are not atomic, as we must retrieve the data before we can calculate the change.
+ * The condition is checked again when writing, so a row that stopped matching it in between is not changed, and the operation reports no match.
+ * Other changes made to the row in between are not noticed.
  *
  * @param includeMassUpdates If `false` then [updateMany] and [updateManyIgnoringResult] will both be ignored by the interceptor.
  */
