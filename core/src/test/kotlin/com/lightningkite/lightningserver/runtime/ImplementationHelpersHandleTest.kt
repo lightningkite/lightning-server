@@ -750,4 +750,25 @@ class ImplementationHelpersHandleTest {
             }
         }
     }
+
+    object LeadingSlashServer : ServerBuilder() {
+        val pair = path.arg<String>("first").arg<String>("second").get bind HttpHandler {
+            HttpResponse.plainText("pair")
+        }
+    }
+
+    @Test
+    fun trailingSlashRedirectStaysOnThisServer() {
+        LeadingSlashServer.testBlocking({}) {
+            suspend fun get(path: String) = engine.handleRoot(
+                HttpRequest(RawHttpEndpoint(path, HttpMethod.GET), QueryParameters.EMPTY, HttpHeaders.EMPTY, "local", "http", "local"),
+                Execution.ID.generate(),
+            )
+            assertEquals("/a/b", get("/a/b/").headers[HttpHeader.Location]?.toHttpString())
+            for (path in listOf("//example.com/", "/\\example.com/x/", "/\t/example.com/")) {
+                val location = get(path).headers[HttpHeader.Location]?.toHttpString()?.filterNot { it.isISOControl() }
+                assertTrue(location == null || !Regex("^/[/\\\\]").containsMatchIn(location), "$path redirects to $location")
+            }
+        }
+    }
 }
